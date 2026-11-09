@@ -1,27 +1,9 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { useRef } from "react";
-import BookingsTab from "./components/BookingsTab";
+import { lazy, Suspense, useRef } from "react";
 import ConfirmDialog from "./components/ConfirmDialog";
-import CustomersTab from "./components/CustomersTab";
-import DataArchiveTab from "./components/DataArchiveTab";
-import DispatchCalendarTab from "./components/DispatchCalendarTab";
 import DispatchVoucherModal from "./components/DispatchVoucherModal";
 import DashboardTab from "./components/DashboardTab";
-import DispatchTodayTab from "./components/DispatchTodayTab";
-import DriversTab from "./components/DriversTab";
-import FinanceOverviewTab, { toExpenseDateInputValue } from "./components/FinanceOverviewTab";
 import LoginView from "./components/LoginView";
-import MonthlyReportsTab from "./components/MonthlyReportsTab";
-import AdminUsersTab from "./components/AdminUsersTab";
-import RemindersTab from "./components/RemindersTab";
-import ScheduleNotesManager from "./components/ScheduleNotesManager";
-import ServicesTab from "./components/ServicesTab";
-import SettingsTab from "./components/SettingsTab";
-import TripsTab from "./components/TripsTab";
-import VehicleCategoriesTab from "./components/VehicleCategoriesTab";
-import VehicleMaintenancesTab from "./components/VehicleMaintenancesTab";
-import VehicleTripPaymentsTab from "./components/VehicleTripPaymentsTab";
-import VehiclesTab from "./components/VehiclesTab";
 import {
   changeAdminPassword,
   clearToken,
@@ -115,7 +97,27 @@ import {
   getAllowedTabIds
 } from "./utils/adminPermissions";
 import { slugify } from "./utils/slugify";
-import ActivityLogsTab from "./components/ActivityLogsTab";
+import { toExpenseDateInputValue } from "./utils/dateInput";
+
+const BookingsTab = lazy(() => import("./components/BookingsTab"));
+const CustomersTab = lazy(() => import("./components/CustomersTab"));
+const DataArchiveTab = lazy(() => import("./components/DataArchiveTab"));
+const DispatchCalendarTab = lazy(() => import("./components/DispatchCalendarTab"));
+const DispatchTodayTab = lazy(() => import("./components/DispatchTodayTab"));
+const DriversTab = lazy(() => import("./components/DriversTab"));
+const FinanceOverviewTab = lazy(() => import("./components/FinanceOverviewTab"));
+const MonthlyReportsTab = lazy(() => import("./components/MonthlyReportsTab"));
+const AdminUsersTab = lazy(() => import("./components/AdminUsersTab"));
+const RemindersTab = lazy(() => import("./components/RemindersTab"));
+const ScheduleNotesManager = lazy(() => import("./components/ScheduleNotesManager"));
+const ServicesTab = lazy(() => import("./components/ServicesTab"));
+const SettingsTab = lazy(() => import("./components/SettingsTab"));
+const TripsTab = lazy(() => import("./components/TripsTab"));
+const VehicleCategoriesTab = lazy(() => import("./components/VehicleCategoriesTab"));
+const VehicleMaintenancesTab = lazy(() => import("./components/VehicleMaintenancesTab"));
+const VehicleTripPaymentsTab = lazy(() => import("./components/VehicleTripPaymentsTab"));
+const VehiclesTab = lazy(() => import("./components/VehiclesTab"));
+const ActivityLogsTab = lazy(() => import("./components/ActivityLogsTab"));
 
 const tabs = [
   { id: "dashboard", label: "Tổng quan" },
@@ -3823,6 +3825,15 @@ export default function App() {
                 Đang tải dữ liệu mục này…
               </div>
             ) : null}
+            <Suspense
+              fallback={
+                loadingTab === activeTab ? null : (
+                  <div className="admin-card rounded-2xl p-8 text-center text-sm font-semibold text-slate-600">
+                    Đang mở màn hình…
+                  </div>
+                )
+              }
+            >
             <div className={loadingTab === activeTab ? "hidden" : ""}>
               {activeTab === "dashboard" ? (
                 <DashboardTab
@@ -4162,6 +4173,7 @@ export default function App() {
               />
             ) : null}
             </div>
+            </Suspense>
           </div>
         </main>
       </div>

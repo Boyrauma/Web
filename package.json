@@ -13,6 +13,7 @@
     "dev:backend": "npm --workspace @dinhdung/backend run dev",
     "build": "npm run build --workspaces",
     "lint": "npm run lint --workspaces",
+    "test": "npm run test --workspace @dinhdung/backend && npm run test --workspace @dinhdung/frontend",
     "clean:report": "powershell -ExecutionPolicy Bypass -File scripts/cleanup-safe.ps1 -ReportOnly",
     "clean:safe": "powershell -ExecutionPolicy Bypass -File scripts/cleanup-safe.ps1",
     "clean:build": "powershell -ExecutionPolicy Bypass -File scripts/cleanup-safe.ps1 -IncludeBuildOutputs",

@@ -1,5 +1,7 @@
 import { Router } from "express";
+import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
+import { resolvePublicBaseUrl } from "../utils/publicBaseUrl.js";
 
 const router = Router();
 
@@ -13,12 +15,13 @@ function escapeXml(value) {
 }
 
 function getPublicBaseUrl(request) {
-  const forwardedProto = request.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const forwardedHost = request.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const protocol = forwardedProto || request.protocol;
-  const host = forwardedHost || request.get("host");
-
-  return `${protocol}://${host}`;
+  return resolvePublicBaseUrl({
+    publicSiteUrl: env.publicSiteUrl,
+    forwardedProto: request.get("x-forwarded-proto"),
+    forwardedHost: request.get("x-forwarded-host"),
+    protocol: request.protocol,
+    host: request.get("host")
+  });
 }
 
 router.get("/sitemap.xml", async (request, response) => {

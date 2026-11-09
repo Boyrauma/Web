@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { toDateTimeInputValue } from "../utils/dateInput";
 
 const expenseTypeOptions = [
   { value: "fuel", label: "Dầu xe" },
@@ -31,16 +32,6 @@ function formatDateTime(value) {
     hour: "2-digit",
     minute: "2-digit"
   });
-}
-
-function toDateTimeInputValue(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
 }
 
 function getMonthKey(value) {
@@ -394,4 +385,4 @@ export default function FinanceOverviewTab({
   );
 }
 
-export { expenseTypeOptions, toDateTimeInputValue as toExpenseDateInputValue };
+export { expenseTypeOptions };
