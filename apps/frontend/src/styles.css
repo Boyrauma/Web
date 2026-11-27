@@ -132,6 +132,35 @@ input.field.field-date {
   min-width: 0;
 }
 
+#booking .field {
+  padding: 0.7rem 0.875rem;
+  font-size: 16px;
+}
+
+#booking input.field,
+#booking select.field {
+  block-size: 2.875rem;
+  height: 2.875rem;
+}
+
+#booking select.booking-vehicle-select-input {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 2.875rem;
+}
+
+@media (forced-colors: active) {
+  #booking select.booking-vehicle-select-input {
+    -webkit-appearance: auto;
+    appearance: auto;
+    padding-right: 0.875rem;
+  }
+
+  #booking .booking-vehicle-select-chevron {
+    display: none;
+  }
+}
+
 .turnstile-frame {
   min-width: 0;
   width: 100%;

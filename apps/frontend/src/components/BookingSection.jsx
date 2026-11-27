@@ -45,21 +45,21 @@ export default function BookingSection({
   }
 
   return (
-    <section ref={sectionRef} id="booking" className="site-shell mx-auto px-4 py-16 sm:px-6">
-      <div className="grid gap-8 lg:grid-cols-[0.76fr_1.24fr]">
-        <div className="rounded-[2rem] border border-[#e4d5bb] bg-[#fffaf2] p-6 shadow-[0_20px_60px_rgba(20,35,60,0.06)] lg:p-8">
+    <section ref={sectionRef} id="booking" className="site-shell mx-auto px-4 py-10 sm:px-6 sm:py-12">
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-[0.76fr_1.24fr] lg:gap-6">
+        <div className="rounded-[2rem] border border-[#e4d5bb] bg-[#fffaf2] p-5 shadow-[0_20px_60px_rgba(20,35,60,0.06)] sm:p-6 lg:p-7">
           <p className="text-sm font-bold uppercase tracking-[0.3em] text-brand-amber">
             Đặt lịch xe
           </p>
-          <h2 className="display-serif mt-3 text-4xl leading-tight text-brand-navy">
+          <h2 className="display-serif mt-2 text-3xl leading-tight text-brand-navy sm:text-4xl">
             Gửi thông tin chuyến đi, nhà xe gọi lại để chốt lịch
           </h2>
-          <p className="mt-4 text-base leading-7 text-slate-600">
+          <p className="mt-3 text-sm leading-6 text-slate-600 sm:text-base">
             Phần này chỉ cần nhập lịch trình chính. Các chi tiết như loại xe, giờ đón và chi phí sẽ
             được xác nhận lại qua điện thoại để tránh sai thông tin.
           </p>
 
-          <div className="mt-7 space-y-3">
+          <div className="mt-5 space-y-2.5">
             {[
               "Nhập ngày đi, số khách và tuyến đường.",
               "Nhà xe kiểm tra xe phù hợp với lịch thực tế.",
@@ -67,17 +67,17 @@ export default function BookingSection({
             ].map((item, index) => (
               <div
                 key={item}
-                className="flex gap-3 rounded-[1.25rem] border border-[#eadcc4] bg-white/80 p-4"
+                className="flex gap-3 rounded-[1.25rem] border border-[#eadcc4] bg-white/80 p-3"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#14233c] text-sm font-black text-white">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#14233c] text-sm font-black text-white">
                   {index + 1}
                 </span>
-                <p className="text-sm font-semibold leading-6 text-slate-700">{item}</p>
+                <p className="text-sm font-semibold leading-5 text-slate-700">{item}</p>
               </div>
             ))}
           </div>
 
-          <div className="mt-7 rounded-[1.5rem] bg-[#14233c] p-5 text-white">
+          <div className="mt-5 rounded-[1.5rem] bg-[#14233c] p-4 text-white">
             <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#d3b277]">
               Cần gấp?
             </p>
@@ -91,7 +91,7 @@ export default function BookingSection({
           onSubmit={handleSubmit}
           onFocusCapture={onBookingIntent}
           onPointerDown={onBookingIntent}
-          className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-[2rem] border border-[#e4d5bb] bg-white/95 p-6 shadow-[0_24px_70px_rgba(20,35,60,0.08)] md:grid-cols-2"
+          className="grid grid-cols-[minmax(0,1fr)] gap-3.5 rounded-[2rem] border border-[#e4d5bb] bg-white/95 p-4 shadow-[0_24px_70px_rgba(20,35,60,0.08)] sm:p-5 lg:p-6 md:grid-cols-2"
         >
           <label className="min-w-0 space-y-2">
             <span className="text-sm font-bold text-brand-navy">Họ và tên</span>
@@ -148,7 +148,7 @@ export default function BookingSection({
               required
             />
           </label>
-          <label className="min-w-0 space-y-2 md:col-span-2">
+          <label className="min-w-0 space-y-1.5 md:col-span-1">
             <span className="text-sm font-bold text-brand-navy">Điểm đón</span>
             <input
               className="field"
@@ -160,7 +160,7 @@ export default function BookingSection({
               required
             />
           </label>
-          <label className="min-w-0 space-y-2 md:col-span-2">
+          <label className="min-w-0 space-y-1.5 md:col-span-1">
             <span className="text-sm font-bold text-brand-navy">Điểm đến</span>
             <input
               className="field"
@@ -172,24 +172,34 @@ export default function BookingSection({
               required
             />
           </label>
-          <label className="min-w-0 space-y-2 md:col-span-2">
+          <label className="min-w-0 space-y-1.5 md:col-span-2">
             <span className="text-sm font-bold text-brand-navy">Mẫu xe mong muốn</span>
-            <select
-              className="field cursor-pointer"
-              name="vehicleSlug"
-              value={formData.vehicleSlug ?? ""}
-              onChange={handleChange}
-            >
-              <option value="">Chưa chọn mẫu xe</option>
-              {vehicles.map((vehicle) => (
-                <option key={vehicle.slug} value={vehicle.slug}>{vehicle.name}</option>
-              ))}
-            </select>
+            <span className="booking-vehicle-select relative block">
+              <select
+                className="field booking-vehicle-select-input cursor-pointer"
+                name="vehicleSlug"
+                value={formData.vehicleSlug ?? ""}
+                onChange={handleChange}
+              >
+                <option value="">Chưa chọn mẫu xe</option>
+                {vehicles.map((vehicle) => (
+                  <option key={vehicle.slug} value={vehicle.slug}>{vehicle.name}</option>
+                ))}
+              </select>
+              <svg
+                aria-hidden="true"
+                className="booking-vehicle-select-chevron pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+                viewBox="0 0 20 20"
+                fill="none"
+              >
+                <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
           </label>
           <label className="min-w-0 space-y-2 md:col-span-2">
             <span className="text-sm font-bold text-brand-navy">Ghi chú</span>
             <textarea
-              className="field min-h-32"
+              className="field min-h-24 sm:min-h-28"
               name="note"
               placeholder="Thời gian đón, lịch trình hoặc yêu cầu riêng..."
               value={formData.note}
