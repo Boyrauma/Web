@@ -13,6 +13,8 @@ if [ -d "$PACKAGED_UPLOAD_DIR" ]; then
   cp -R "$PACKAGED_UPLOAD_DIR/vehicles/." "$TARGET_UPLOAD_DIR/vehicles/"
 fi
 
+node scripts/backfill-vehicle-previews.js "$TARGET_UPLOAD_DIR"
+
 npx prisma migrate deploy
 
 if [ "${RUN_SEED_ON_BOOT:-false}" = "true" ]; then

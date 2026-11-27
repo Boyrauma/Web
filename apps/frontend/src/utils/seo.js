@@ -36,11 +36,22 @@ function ensureLink(selector, attributes) {
   return element;
 }
 
+function getSiteOrigin() {
+  const canonical = document.head.querySelector("link[rel='canonical'][data-site-origin]");
+  return canonical?.dataset.siteOrigin || window.location.origin;
+}
+
+export function resolveCanonicalUrl(path) {
+  const url = new URL(getSiteOrigin());
+  url.pathname = path;
+  return url.toString();
+}
+
 function toAbsoluteUrl(value) {
   if (!value) return "";
 
   try {
-    return new URL(value, window.location.origin).toString();
+    return new URL(value, getSiteOrigin()).toString();
   } catch {
     return value;
   }
@@ -61,7 +72,7 @@ export function applySeo({
     document.title = title;
   }
 
-  const canonicalUrl = toAbsoluteUrl(canonicalPath);
+  const canonicalUrl = resolveCanonicalUrl(canonicalPath);
   const imageUrl = toAbsoluteUrl(image);
 
   ensureMeta("meta[name='description']", {
@@ -141,6 +152,17 @@ export function applySeo({
   }
 }
 
+function toPostalAddress(address) {
+  const streetAddress = address?.trim();
+  if (!streetAddress) return undefined;
+
+  return {
+    "@type": "PostalAddress",
+    streetAddress,
+    addressCountry: "VN"
+  };
+}
+
 export function buildLocalBusinessSchema({
   siteName,
   description,
@@ -158,14 +180,14 @@ export function buildLocalBusinessSchema({
   return [
     {
       "@context": "https://schema.org",
-      "@type": ["LocalBusiness", "TransportationService"],
+      "@type": "LocalBusiness",
       name: siteName,
       description,
       url,
-      image,
-      logo,
+      image: toAbsoluteUrl(image) || undefined,
+      logo: toAbsoluteUrl(logo) || undefined,
       telephone: hotline,
-      address,
+      address: toPostalAddress(address),
       sameAs: sameAs.length ? sameAs : undefined,
       areaServed: "Thanh Hóa, Việt Nam",
       knowsAbout: services.length ? services : undefined
@@ -179,21 +201,25 @@ export function buildLocalBusinessSchema({
   ];
 }
 
-export function buildVehicleSchema({ vehicle, siteName, canonicalUrl, images = [] }) {
+export function buildVehicleSchema({ vehicle, siteName, canonicalUrl, hotline, address, images = [] }) {
+  const homepageUrl = resolveCanonicalUrl("/");
+
   return [
     {
       "@context": "https://schema.org",
-      "@type": ["Service", "TransportationService"],
+      "@type": "Service",
       name: vehicle.name,
       serviceType: vehicle.category?.name ?? "Dịch vụ vận chuyển hành khách",
       description: vehicle.description || vehicle.shortDescription || vehicle.name,
       url: canonicalUrl,
-      image: images,
+      image: images.map(toAbsoluteUrl).filter(Boolean),
       category: vehicle.category?.name,
       provider: {
         "@type": "LocalBusiness",
         name: siteName,
-        url: toAbsoluteUrl("/")
+        url: homepageUrl,
+        telephone: hotline,
+        address: toPostalAddress(address)
       },
       areaServed: {
         "@type": "AdministrativeArea",
@@ -208,7 +234,7 @@ export function buildVehicleSchema({ vehicle, siteName, canonicalUrl, images = [
           "@type": "ListItem",
           position: 1,
           name: "Trang chủ",
-          item: toAbsoluteUrl("/")
+          item: homepageUrl
         },
         {
           "@type": "ListItem",

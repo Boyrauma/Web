@@ -1,5 +1,7 @@
 ﻿import { useEffect, useRef } from "react";
 
+import VehiclePreviewImage from "./VehiclePreviewImage";
+
 export default function VehicleGalleryLightbox({
   gallery,
   title,
@@ -171,8 +173,9 @@ export default function VehicleGalleryLightbox({
                     aria-label={`Xem ảnh ${index + 1}`}
                   >
                     <div className="vehicle-thumb-stage aspect-[4/5] w-full bg-white/95">
-                      <img
+                      <VehiclePreviewImage
                         src={image.fullUrl}
+                        size={240}
                         alt={image.altText ?? title ?? "Ảnh thu nhỏ"}
                         className="vehicle-thumb-image"
                       />

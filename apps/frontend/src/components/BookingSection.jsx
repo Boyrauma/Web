@@ -14,6 +14,8 @@ export default function BookingSection({
   onBookingIntent,
   hotline,
   formData,
+  vehicles = [],
+  noteMaxLength = 2000,
   submitState,
   captchaState,
   turnstileState,
@@ -171,14 +173,28 @@ export default function BookingSection({
             />
           </label>
           <label className="min-w-0 space-y-2 md:col-span-2">
-            <span className="text-sm font-bold text-brand-navy">Nhu cầu chi tiết</span>
+            <span className="text-sm font-bold text-brand-navy">Mẫu xe mong muốn</span>
+            <select
+              className="field cursor-pointer"
+              name="vehicleSlug"
+              value={formData.vehicleSlug ?? ""}
+              onChange={handleChange}
+            >
+              <option value="">Chưa chọn mẫu xe</option>
+              {vehicles.map((vehicle) => (
+                <option key={vehicle.slug} value={vehicle.slug}>{vehicle.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="min-w-0 space-y-2 md:col-span-2">
+            <span className="text-sm font-bold text-brand-navy">Ghi chú</span>
             <textarea
               className="field min-h-32"
               name="note"
-              placeholder="Loại xe mong muốn, thời gian đón, lịch trình..."
+              placeholder="Thời gian đón, lịch trình hoặc yêu cầu riêng..."
               value={formData.note}
               onChange={handleChange}
-              maxLength={2000}
+              maxLength={noteMaxLength}
             />
           </label>
           <input

@@ -1,11 +1,17 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import App from "../App";
 import HomePage, { orderShowcaseVehicles } from "./HomePage";
+import VehicleDetailPage from "./VehicleDetailPage";
+import { SECTION_NAVIGATION_EVENT } from "../utils/sectionNavigation";
 import {
+  createBookingRequest,
   fetchBookingCaptcha,
   fetchServices,
   fetchSiteSettings,
+  fetchVehicleBySlug,
   fetchVehicleCategories
 } from "../services/api";
 
@@ -14,6 +20,7 @@ vi.mock("../services/api", () => ({
   fetchBookingCaptcha: vi.fn(),
   fetchServices: vi.fn(),
   fetchSiteSettings: vi.fn(),
+  fetchVehicleBySlug: vi.fn(),
   fetchVehicleCategories: vi.fn(),
   resolveAssetUrl: (path) => path ?? ""
 }));
@@ -21,6 +28,7 @@ vi.mock("../services/api", () => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("HomePage booking verification", () => {
@@ -64,7 +72,362 @@ describe("HomePage booking verification", () => {
   });
 });
 
+describe("Booking from a vehicle detail page", () => {
+  const vehicle = {
+    id: "vehicle-1",
+    slug: "vinfat-lux-a2-0",
+    name: "VinFast Lux A2.0",
+    seatCount: 4,
+    images: []
+  };
+  const alternativeVehicle = {
+    id: "vehicle-2",
+    slug: "santafe",
+    name: "Hyundai Santa Fe",
+    seatCount: 7,
+    images: []
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("crypto", webcrypto);
+    createBookingRequest.mockReset().mockResolvedValue({});
+    fetchSiteSettings.mockResolvedValue([]);
+    fetchServices.mockResolvedValue([]);
+    fetchVehicleBySlug.mockResolvedValue(vehicle);
+    fetchVehicleCategories.mockResolvedValue([
+      { id: "category-1", name: "Xe 4–7 chỗ", vehicles: [vehicle, alternativeVehicle] }
+    ]);
+    fetchBookingCaptcha.mockResolvedValue({
+      prompt: "1 + 1",
+      token: `${window.btoa(JSON.stringify({ left: 1, right: 1 }))}.test`,
+      proofOfWork: { challenge: "test", difficulty: 1 },
+      turnstile: { enabled: false, siteKey: "" }
+    });
+  });
+
+  function renderBookingRoutes(path) {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/xe/:slug" element={<VehicleDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+  }
+
+  it.each([
+    ["keeps", vehicle.slug, "Mẫu xe mong muốn: VinFast Lux A2.0\nĐón lúc 7 giờ"],
+    ["changes", alternativeVehicle.slug, "Mẫu xe mong muốn: Hyundai Santa Fe\nĐón lúc 7 giờ"],
+    ["clears", "", "Đón lúc 7 giờ"]
+  ])("preserves the note when the customer %s their vehicle selection", async (_action, model, note) => {
+    renderBookingRoutes(`/xe/${vehicle.slug}`);
+    const detail = within(screen.getByRole("main"));
+    const bookingLink = await detail.findByRole("link", { name: "Đặt lịch", exact: true });
+    expect(bookingLink.getAttribute("href")).toBe(`/?xe=${vehicle.slug}#booking`);
+    for (const link of screen.getAllByRole("link", { name: "Đặt lịch" })) {
+      expect(link.getAttribute("href")).toBe(`/?xe=${vehicle.slug}#booking`);
+    }
+    fireEvent.click(bookingLink);
+
+    const select = screen.getByRole("combobox", { name: "Mẫu xe mong muốn" });
+    const noteField = screen.getByRole("textbox", { name: "Ghi chú" });
+    await waitFor(() => expect(select.value).toBe(vehicle.slug));
+    expect(noteField.value).toBe("");
+    expect(noteField.maxLength).toBe(2000 - `Mẫu xe mong muốn: ${vehicle.name}\n`.length);
+    fireEvent.change(select, { target: { value: model } });
+    fireEvent.change(noteField, { target: { value: "Đón lúc 7 giờ" } });
+
+    const nameField = screen.getByRole("textbox", { name: "Họ và tên" });
+    fireEvent.focus(nameField);
+    fireEvent.change(nameField, { target: { value: "Khách kiểm thử" } });
+    fireEvent.change(screen.getByLabelText("Số điện thoại"), { target: { value: "0900000000" } });
+    fireEvent.change(screen.getByLabelText("Ngày đi"), { target: { value: "2099-12-31" } });
+    fireEvent.change(screen.getByLabelText("Số người"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Điểm đón"), { target: { value: "Thanh Hóa" } });
+    fireEvent.change(screen.getByLabelText("Điểm đến"), { target: { value: "Hà Nội" } });
+
+    const submit = await screen.findByRole("button", { name: "Gửi lịch xe" });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(createBookingRequest).toHaveBeenCalledWith(expect.objectContaining({ note })));
+    await screen.findByText("Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.");
+    expect(noteField.value).toBe("");
+  });
+
+  it("leaves the vehicle unselected for an unknown booking URL", async () => {
+    renderBookingRoutes("/?xe=unknown#booking");
+    await screen.findByRole("heading", { name: vehicle.name });
+    expect(screen.getByRole("combobox", { name: "Mẫu xe mong muốn" }).value).toBe("");
+    expect(screen.getByRole("textbox", { name: "Ghi chú" }).value).toBe("");
+  });
+
+  it("scrolls to the booking section once the homepage data is ready", async () => {
+    let resolveCategories;
+    fetchVehicleCategories.mockReturnValue(new Promise((resolve) => {
+      resolveCategories = resolve;
+    }));
+
+    const previousUrl = window.location.href;
+    const previousState = window.history.state;
+    window.history.replaceState(null, "", `/xe/${vehicle.slug}`);
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const view = render(<App />);
+
+    try {
+      await screen.findByRole("heading", { name: vehicle.name, level: 1 });
+      const bookingLink = within(screen.getByRole("main"))
+        .getByRole("link", { name: "Đặt lịch", exact: true });
+      scrollTo.mockClear();
+      fireEvent.click(bookingLink);
+
+      const select = screen.getByRole("combobox", { name: "Mẫu xe mong muốn" });
+      const bookingSection = select.closest("#booking");
+      const measureSection = vi.spyOn(bookingSection, "getBoundingClientRect")
+        .mockReturnValue({ top: 2100, height: 900 });
+      vi.spyOn(document.querySelector("header"), "getBoundingClientRect")
+        .mockReturnValue({ bottom: 90, height: 90 });
+
+      await act(async () => {
+        await new Promise((resolve) => {
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => window.requestAnimationFrame(resolve));
+          });
+        });
+      });
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      measureSection.mockReturnValue({ top: 2420, height: 900 });
+      await act(async () => {
+        resolveCategories([{ id: "category-1", name: "Xe 4 chỗ", vehicles: [vehicle] }]);
+      });
+      await waitFor(() => expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
+        top: 2330,
+        behavior: "instant"
+      }));
+      expect(select.value).toBe(vehicle.slug);
+    } finally {
+      view.unmount();
+      window.history.replaceState(previousState, "", previousUrl);
+    }
+  });
+});
+
 describe("HomePage vehicle showcase", () => {
+  const vinfast = {
+    id: "vinfast",
+    slug: "vinfat-lux-a2-0",
+    name: "VinFast Lux A2.0",
+    seatCount: 4,
+    images: [{ id: "vinfast-1", imageUrl: "/image/vinfast.webp" }]
+  };
+  const santafe = {
+    id: "santafe",
+    slug: "santafe",
+    name: "Hyundai Santa Fe",
+    seatCount: 7,
+    shortDescription: "Xe 7 chỗ dành cho gia đình và công tác.",
+    images: [
+      { id: "santafe-1", imageUrl: "/image/santafe.webp", altText: "Ảnh trước xe Santa Fe" },
+      { id: "santafe-2", imageUrl: "/image/santafe-side.webp", altText: "Ảnh bên hông xe Santa Fe" }
+    ]
+  };
+
+  function mockShowcaseData() {
+    fetchSiteSettings.mockResolvedValue([]);
+    fetchServices.mockResolvedValue([]);
+    fetchVehicleBySlug.mockResolvedValue(santafe);
+    fetchVehicleCategories.mockResolvedValue([
+      { id: "category-1", name: "Xe 4–7 chỗ", vehicles: [vinfast, santafe] }
+    ]);
+  }
+
+  function renderShowcaseRoutes(path) {
+    mockShowcaseData();
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/xe/:slug" element={<VehicleDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+  }
+
+  it("shows vehicle information, a gallery and trip guidance together on the homepage", async () => {
+    renderShowcaseRoutes("/");
+
+    const showcase = within(document.getElementById("showcase-xe"));
+    const vinfastDetails = within(await showcase.findByRole("article", { name: vinfast.name }));
+    expect(vinfastDetails.getByRole("heading", { name: vinfast.name })).toBeTruthy();
+    const vinfastFit = within(vinfastDetails.getByRole("region", { name: "Chuyến đi phù hợp" }));
+    expect(vinfastFit.getByText("Đưa đón đối tác và khách riêng")).toBeTruthy();
+    expect(vinfastFit.getByText("Đón trả nhiều điểm trong phố")).toBeTruthy();
+    const vinfastPriority = within(vinfastDetails.getByRole("region", { name: "Ưu điểm khi chọn xe" }));
+    expect(vinfastPriority.getByText("Không gian riêng cho nhóm ít người")).toBeTruthy();
+    expect(vinfastPriority.getByText("Dễ xếp xe khi lịch đã rõ")).toBeTruthy();
+    const vinfastSelector = showcase.getByRole("button", {
+      name: "VinFast Lux A2.0 Xe 4–7 chỗ · 4 chỗ",
+      pressed: true
+    });
+    const santafeSelector = showcase.getByRole("button", {
+      name: "Hyundai Santa Fe Xe 4–7 chỗ · 7 chỗ",
+      pressed: false
+    });
+    expect(vinfastSelector.compareDocumentPosition(santafeSelector) & window.Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+    fireEvent.click(santafeSelector);
+    expect(vinfastSelector.getAttribute("aria-pressed")).toBe("false");
+    expect(santafeSelector.getAttribute("aria-pressed")).toBe("true");
+    const card = showcase.getByRole("article", { name: santafe.name });
+    const detailFrame = card.querySelector(".vehicle-detail-content");
+    expect(detailFrame).toBeTruthy();
+    const preview = within(detailFrame);
+    expect(preview.getByRole("heading", { name: santafe.name })).toBeTruthy();
+    expect(preview.getByText("Xe 4–7 chỗ")).toBeTruthy();
+    expect(preview.getByText("7 chỗ")).toBeTruthy();
+    expect(preview.getByText(santafe.shortDescription)).toBeTruthy();
+    const santaFeFit = within(preview.getByRole("region", { name: "Chuyến đi phù hợp" }));
+    expect(santaFeFit.getByText("Gia đình đi tỉnh, đón sân bay và lịch công tác cần xe êm, gọn và dễ lên xuống."))
+      .toBeTruthy();
+    expect(santaFeFit.getByText("Chuyến đi gia đình")).toBeTruthy();
+    expect(santaFeFit.getByText("Đón tiễn sân bay")).toBeTruthy();
+    expect(santaFeFit.getByText("Hợp với nhà có người lớn tuổi hoặc trẻ nhỏ vì khoang ngồi dễ chịu, lên xe gọn và không quá cao."))
+      .toBeTruthy();
+    const santaFePriority = within(preview.getByRole("region", { name: "Ưu điểm khi chọn xe" }));
+    expect(santaFePriority.getByText("Ưu tiên sự riêng tư, khoang ngồi thoải mái và lịch trình rõ từ đầu."))
+      .toBeTruthy();
+    expect(santaFePriority.getByText("Diện mạo chỉn chu khi đi công tác")).toBeTruthy();
+    expect(santaFePriority.getByText("Linh hoạt với lịch có nhiều điểm dừng")).toBeTruthy();
+    expect(santaFePriority.getByText("Dễ đi nội thành, liên huyện hoặc các lịch trình có vài điểm dừng mà vẫn giữ nhịp chuyến gọn."))
+      .toBeTruthy();
+    expect(preview.queryByText("Dòng xe này hợp với kiểu chuyến nào")).toBeNull();
+    expect(preview.queryByText("Đưa đón đối tác và khách riêng")).toBeNull();
+    expect(preview.getByRole("link", { name: "Gọi tư vấn", exact: true }).getAttribute("href")).toMatch(/^tel:/);
+    expect(showcase.queryByText("Cần chốt xe nhanh?")).toBeNull();
+    expect(showcase.queryByRole("link", { name: "Gửi yêu cầu liên hệ", exact: true })).toBeNull();
+    expect(showcase.queryByRole("link", { name: "Mở trang chi tiết", exact: true })).toBeNull();
+
+    const sidePhoto = preview.getByRole("button", { name: "Chọn ảnh 2: Ảnh bên hông xe Santa Fe" });
+    fireEvent.click(sidePhoto);
+    expect(sidePhoto.getAttribute("aria-pressed")).toBe("true");
+    expect(detailFrame.querySelector(".vehicle-stage-image").getAttribute("src")).toBe("/image/santafe-side.webp");
+    expect(preview.queryByRole("button", { name: "Phóng to ảnh", exact: true })).toBeNull();
+    fireEvent.click(preview.getByRole("button", { name: `Xem bộ ảnh ${santafe.name}`, exact: true }));
+
+    const dialog = await screen.findByRole("dialog", { name: `Bộ ảnh ${santafe.name}` });
+    expect(dialog.querySelector(".vehicle-stage-lightbox img").getAttribute("src")).toBe("/image/santafe-side.webp");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Đóng bộ ảnh" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens the fleet gallery from the image without a separate gallery button", async () => {
+    renderShowcaseRoutes("/");
+
+    const fleet = within(document.getElementById("doi-xe"));
+    const imageButton = await fleet.findByRole("button", { name: "Mở bộ ảnh Xe 4–7 chỗ", exact: true });
+    expect(fleet.queryByRole("button", { name: "Xem ảnh xe", exact: true })).toBeNull();
+    fireEvent.click(imageButton);
+
+    expect(await screen.findByRole("dialog", { name: "Bộ ảnh Xe 4–7 chỗ" })).toBeTruthy();
+  });
+
+  it("requests a scroll to the chosen vehicle when the layout is stacked", async () => {
+    const matchMedia = vi.fn()
+      .mockReturnValueOnce({ matches: true })
+      .mockReturnValueOnce({ matches: false });
+    vi.stubGlobal("matchMedia", matchMedia);
+    const navigateToSection = vi.fn();
+    window.addEventListener(SECTION_NAVIGATION_EVENT, navigateToSection);
+
+    try {
+      renderShowcaseRoutes("/");
+      fireEvent.click(await screen.findByRole("button", { name: /Hyundai Santa Fe/ }));
+      expect(navigateToSection).toHaveBeenCalledOnce();
+      expect(navigateToSection.mock.calls[0][0].detail.hash).toBe("#showcase-vehicle-preview");
+      expect(screen.getByRole("article", { name: santafe.name })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: /VinFast Lux A2.0/ }));
+      expect(navigateToSection).toHaveBeenCalledOnce();
+      expect(screen.getByRole("article", { name: vinfast.name })).toBeTruthy();
+    } finally {
+      window.removeEventListener(SECTION_NAVIGATION_EVENT, navigateToSection);
+    }
+  });
+
+  it("updates the requested vehicle without discarding the booking draft", async () => {
+    renderShowcaseRoutes("/");
+
+    const showcase = within(document.getElementById("showcase-xe"));
+    fireEvent.click(await showcase.findByRole("button", { name: /Hyundai Santa Fe/ }));
+    const preview = within(showcase.getByRole("article", { name: santafe.name }));
+    const bookingLink = preview.getByRole("link", { name: "Đặt lịch", exact: true });
+    expect(bookingLink.getAttribute("href")).toBe("/?xe=santafe#booking");
+    fireEvent.click(bookingLink);
+
+    const select = screen.getByRole("combobox", { name: "Mẫu xe mong muốn" });
+    const noteField = screen.getByRole("textbox", { name: "Ghi chú" });
+    const pickupField = screen.getByRole("textbox", { name: "Điểm đón" });
+    expect(select.value).toBe(santafe.slug);
+    fireEvent.change(noteField, { target: { value: "Đón lúc 7 giờ" } });
+    fireEvent.change(pickupField, { target: { value: "Thanh Hóa" } });
+
+    fireEvent.click(showcase.getByRole("button", { name: /VinFast Lux A2.0/ }));
+    const nextPreview = within(showcase.getByRole("article", { name: vinfast.name }));
+    fireEvent.click(nextPreview.getByRole("link", { name: "Đặt lịch", exact: true }));
+
+    expect(select.value).toBe(vinfast.slug);
+    expect(noteField.value).toBe("Đón lúc 7 giờ");
+    expect(pickupField.value).toBe("Thanh Hóa");
+
+    fireEvent.change(select, { target: { value: santafe.slug } });
+    const stickyBookingLink = screen.getAllByRole("link", { name: "Đặt lịch", exact: true })
+      .find((link) => !link.closest("header, main"));
+    fireEvent.click(stickyBookingLink);
+    expect(select.value).toBe(santafe.slug);
+
+    fireEvent.click(nextPreview.getByRole("link", { name: "Đặt lịch", exact: true }));
+    expect(select.value).toBe(vinfast.slug);
+    expect(noteField.value).toBe("Đón lúc 7 giờ");
+  });
+
+  it("returns to the matching vehicle after opening a detail URL directly", async () => {
+    mockShowcaseData();
+    const previousUrl = window.location.href;
+    const previousState = window.history.state;
+    window.history.replaceState(null, "", "/xe/santafe");
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const view = render(<App />);
+
+    try {
+      expect(await screen.findByRole("heading", { name: santafe.name, level: 1 })).toBeTruthy();
+      const details = within(screen.getByRole("main"));
+      expect(within(details.getByRole("region", { name: "Chuyến đi phù hợp" })).getByText("Chuyến đi gia đình"))
+        .toBeTruthy();
+      expect(within(details.getByRole("region", { name: "Ưu điểm khi chọn xe" })).getByText("Linh hoạt với lịch có nhiều điểm dừng"))
+        .toBeTruthy();
+      expect(details.queryByText("Dòng xe này hợp với kiểu chuyến nào")).toBeNull();
+      expect(details.queryByRole("button", { name: "Phóng to ảnh", exact: true })).toBeNull();
+      expect(details.getByRole("link", { name: "Đặt lịch", exact: true }).getAttribute("href"))
+        .toBe("/?xe=santafe#booking");
+      expect(details.queryByText("Cần chốt xe nhanh?")).toBeNull();
+      expect(details.queryByRole("link", { name: "Gửi yêu cầu liên hệ", exact: true })).toBeNull();
+      fireEvent.click(details.getByRole("link", { name: "Quay lại trang trước" }));
+
+      const showcase = within(document.getElementById("showcase-xe"));
+      const preview = await showcase.findByRole("article", { name: santafe.name });
+      expect(within(preview).getByRole("heading", { name: santafe.name })).toBeTruthy();
+      expect(window.location.hash).toBe("#showcase-xe");
+      expect(showcase.getByRole("button", { name: /Hyundai Santa Fe/, pressed: true })).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(preview));
+      expect(screen.getByRole("combobox", { name: "Mẫu xe mong muốn" }).value).toBe("");
+    } finally {
+      view.unmount();
+      window.history.replaceState(previousState, "", previousUrl);
+    }
+  });
+
   it("shows VinFast first, Santa Fe second, and preserves the remaining order", () => {
     const vehicles = [
       { slug: "huyndai-county" },

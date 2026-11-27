@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
+import { resolvePublicBaseUrl } from "../utils/publicBaseUrl.js";
 import { ensureDefaultSiteSettings, PUBLIC_SITE_SETTING_KEYS } from "../utils/siteSettings.js";
 
 const router = Router();
@@ -54,7 +55,8 @@ function setMeta(html, attribute, key, content) {
 
 function setCanonical(html, canonicalUrl) {
   const pattern = /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*\/?>(?:<\/link>)?/i;
-  const replacement = `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}" />`;
+  const siteOrigin = new URL(canonicalUrl).origin;
+  const replacement = `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}" data-site-origin="${escapeHtmlAttribute(siteOrigin)}" />`;
 
   return replaceOrInsertHeadTag(html, pattern, replacement);
 }
@@ -96,16 +98,24 @@ function truncateDescription(value, maxLength = 160) {
 }
 
 function getRequestBaseUrl(request) {
-  if (env.publicSiteUrl) {
-    return new URL(env.publicSiteUrl);
-  }
+  return resolvePublicBaseUrl({
+    publicSiteUrl: env.publicSiteUrl,
+    forwardedProto: request.get("x-forwarded-proto"),
+    forwardedHost: request.get("x-forwarded-host"),
+    protocol: request.protocol,
+    host: request.get("host")
+  });
+}
 
-  const forwardedProto = request.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const forwardedHost = request.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const protocol = forwardedProto || request.protocol;
-  const host = forwardedHost || request.get("host");
+function toPostalAddress(address) {
+  const streetAddress = address?.trim();
+  if (!streetAddress) return undefined;
 
-  return new URL(`${protocol}://${host}`);
+  return {
+    "@type": "PostalAddress",
+    streetAddress,
+    addressCountry: "VN"
+  };
 }
 
 async function getFrontendTemplate() {
@@ -158,14 +168,14 @@ function renderHomeHtml({ template, settings, baseUrl }) {
   );
   const schema = {
     "@context": "https://schema.org",
-    "@type": ["LocalBusiness", "TransportationService"],
+    "@type": "LocalBusiness",
     name: siteName,
     description,
     url: canonicalUrl,
     image: imageUrl,
     logo: logoUrl,
     telephone: settings.hotline || undefined,
-    address: settings.address || undefined,
+    address: toPostalAddress(settings.address),
     areaServed: {
       "@type": "AdministrativeArea",
       name: "Thanh Hóa, Việt Nam"
@@ -189,7 +199,7 @@ function renderHomeHtml({ template, settings, baseUrl }) {
   html = setMeta(html, "name", "twitter:image", imageUrl);
   html = setMeta(html, "name", "twitter:image:alt", `Ảnh dịch vụ của ${siteName}`);
   html = setCanonical(html, canonicalUrl);
-  html = setHeroImagePreload(html, settings.hero_background_url ? imageUrl : "");
+  html = setHeroImagePreload(html, settings.hero_background_url);
 
   return setStructuredData(html, schema);
 }
@@ -217,7 +227,7 @@ function renderVehicleHtml({ template, vehicle, requestedSlug, settings, baseUrl
     : [
         {
           "@context": "https://schema.org",
-          "@type": ["Service", "TransportationService"],
+          "@type": "Service",
           name: vehicle.name,
           serviceType: vehicle.category?.name || "Dịch vụ vận chuyển hành khách",
           description,
@@ -228,7 +238,7 @@ function renderVehicleHtml({ template, vehicle, requestedSlug, settings, baseUrl
             name: siteName,
             url: new URL("/", baseUrl).toString(),
             telephone: settings.hotline || undefined,
-            address: settings.address || undefined
+            address: toPostalAddress(settings.address)
           },
           areaServed: {
             "@type": "AdministrativeArea",

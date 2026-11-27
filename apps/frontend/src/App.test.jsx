@@ -1,10 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
-import {
+import App, {
   getHashTargetScrollTop,
   getNavigationScrollDuration,
   getNavigationScrollProgress
 } from "./App";
+
+describe("App routing", () => {
+  it("shows a way back to the fleet for an unknown path", () => {
+    const originalUrl = window.location.href;
+    const originalHead = document.head.innerHTML;
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    window.history.replaceState(null, "", "/trang-khong-ton-tai");
+    const view = render(<App />);
+
+    try {
+      expect(screen.getByRole("heading", { name: "Không tìm thấy trang" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Xem đội xe" }).getAttribute("href")).toBe("/#doi-xe");
+      expect(document.querySelector('meta[name="robots"]').content).toBe("noindex,follow");
+    } finally {
+      view.unmount();
+      scrollTo.mockRestore();
+      window.history.replaceState(null, "", originalUrl);
+      document.head.innerHTML = originalHead;
+    }
+  });
+});
 
 describe("getHashTargetScrollTop", () => {
   it("places a tall section below the sticky header instead of hiding its heading", () => {

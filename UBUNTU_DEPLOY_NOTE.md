@@ -3,6 +3,8 @@
 IP server: `157.10.196.89`  
 Project path on Ubuntu: `/opt/nhaxedinhdung`
 
+**Máy đang chạy:** xem [mục 7](#7-update-code-tu-local---git---ubuntu). Các mục khôi phục chỉ dành cho máy mới hoặc môi trường trống có bản sao lưu.
+
 ## 1. File nao lay tu git, file nao copy rieng
 
 ### 1.1. Di theo git
@@ -159,18 +161,9 @@ phai giong nhau 100%.
 
 ## 4. Restore database
 
-Nguyen tac:
+### 4.1. Chọn môi trường khôi phục
 
-- restore vao DB sach
-- khong import de len DB da co schema cu
-
-### 4.1. Xoa stack va volume cu
-
-```bash
-cd /opt/nhaxedinhdung
-docker compose -f docker-compose.yml -f docker-compose.prod.yml down -v
-docker rm -f dinhdung-postgres dinhdung-backend dinhdung-admin dinhdung-frontend 2>/dev/null || true
-```
+Khôi phục trên máy mới hoặc môi trường riêng có PostgreSQL trống. Kiểm tra đã có bản sao lưu SQL, uploads và `.env` trước khi bắt đầu. Dùng mục 7 để cập nhật máy đang chạy.
 
 ### 4.2. Tao lai Postgres sach
 
@@ -184,7 +177,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 ### 4.3. Kiem tra Postgres da san sang
 
 ```bash
-docker exec -e PGPASSWORD='P@ssw0rd123456' -it dinhdung-postgres psql -U postgres -d dinhdung_transport -c "SELECT now();"
+docker exec -it dinhdung-postgres psql -U postgres -d dinhdung_transport -c "SELECT now();"
 ```
 
 ### 4.4. Restore SQL
@@ -205,7 +198,7 @@ docker exec -it dinhdung-postgres psql -U postgres -d dinhdung_transport -c 'SEL
 
 ## 5. Restore uploads
 
-Luu y: `down -v` se xoa luon volume uploads.
+Dùng bản sao lưu uploads tương ứng với bản sao lưu database đã chọn.
 
 ### 5.1. Giai nen uploads
 
@@ -295,12 +288,13 @@ git push origin main
 
 ### 7.2. Tren Ubuntu
 
+Sau khi GitHub Actions kiểm tra thành công, chạy trên thư mục triển khai đang dùng nhánh `main`:
+
 ```bash
-cd /opt/nhaxedinhdung
-git pull origin main
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate backend frontend admin
+cd /opt/nhaxedinhdung && git diff --quiet && git diff --cached --quiet && git pull --ff-only origin main && APP_DIR="$PWD" bash scripts/update-prod.sh
 ```
+
+Lệnh nạp script mới trước khi chạy để dùng đúng quy trình vừa cập nhật. Script sao lưu DB, uploads và `.env` trước khi dựng lại các container. Backend tự chạy migration khi khởi động.
 
 ### 7.3. Check ngay sau update
 
@@ -314,11 +308,19 @@ curl -I https://nhaxedinhdung.vn
 curl -I https://nhaxedinhdung.vn/admin/
 ```
 
-### 7.4. Neu co migration moi
+### 7.4. Dọn ảnh mồ côi khi cần
+
+Xem trước danh sách ảnh không còn tham chiếu và đã hơn 24 giờ:
 
 ```bash
 cd /opt/nhaxedinhdung
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend npx prisma migrate deploy
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T backend npm run uploads:cleanup-orphaned
+```
+
+Sau khi kiểm tra danh sách, thực hiện vào lúc không có người tải ảnh lên. Lệnh sau chỉ xóa sau khi đã sao lưu thành công:
+
+```bash
+cd /opt/nhaxedinhdung && bash scripts/backup-prod.sh && docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T backend npm run uploads:cleanup-orphaned -- --apply
 ```
 
 ## 8. Turnstile / booking anti-spam
@@ -418,11 +420,7 @@ Thuong do Postgres chua healthy. Hay cho Postgres len xong roi moi start backend
 
 ### 9.4. Restore SQL bi `relation already exists`
 
-Ban dang import vao DB da co schema cu. Phai:
-
-- `down -v`
-- tao Postgres sach
-- restore lai
+Bản sao SQL đang được nhập vào DB đã có schema. Dùng một môi trường khôi phục có PostgreSQL trống và thử lại với bản sao lưu.
 
 ### 9.5. Mat uploads sau khi restore
 
@@ -485,35 +483,7 @@ docker exec -it dinhdung-backend sh -c "tar -czf /tmp/uploads_ok.tar.gz -C /app 
 docker cp dinhdung-backend:/tmp/uploads_ok.tar.gz /root/uploads_ok.tar.gz
 ```
 
-## 11. Checklist cuc ngan
+## 11. Checklist ngắn
 
-Neu da co san:
-
-- `/root/dinhdung_transport.sql`
-- `/root/uploads.zip`
-- `.env` dung
-
-thi chay:
-
-```bash
-cd /opt/nhaxedinhdung
-docker compose -f docker-compose.yml -f docker-compose.prod.yml down -v
-docker rm -f dinhdung-postgres dinhdung-backend dinhdung-admin dinhdung-frontend 2>/dev/null || true
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d postgres
-sleep 10
-docker cp /root/dinhdung_transport.sql dinhdung-postgres:/tmp/dinhdung_transport.sql
-docker exec -e PGPASSWORD='P@ssw0rd123456' -it dinhdung-postgres psql -U postgres -d dinhdung_transport -c "SELECT now();"
-docker exec -it dinhdung-postgres psql -U postgres -d dinhdung_transport -f /tmp/dinhdung_transport.sql
-rm -rf /root/uploads-unpacked
-mkdir -p /root/uploads-unpacked
-unzip -o /root/uploads.zip -d /root/uploads-unpacked
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d backend
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d frontend admin
-docker cp /root/uploads-unpacked/. dinhdung-backend:/app/uploads/
-docker compose -f /opt/nhaxedinhdung/docker-compose.yml -f /opt/nhaxedinhdung/docker-compose.prod.yml restart backend
-docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
-curl -s http://127.0.0.1:8080/health
-curl -I https://nhaxedinhdung.vn
-curl -I https://nhaxedinhdung.vn/admin/
-curl -I https://nhaxedinhdung.vn/image/branding/1776257446496-logo.webp
-```
+- Máy đang chạy: dùng mục 7 để cập nhật code, sau đó kiểm tra website public.
+- Máy mới: dùng bản sao lưu DB, uploads và `.env` theo mục 4–6 và [hướng dẫn khôi phục](BACKUP_RESTORE.md).

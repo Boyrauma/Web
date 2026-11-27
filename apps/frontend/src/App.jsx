@@ -1,7 +1,12 @@
 import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import HomePage from "./pages/HomePage";
-import { SECTION_NAVIGATION_EVENT } from "./utils/sectionNavigation";
+import NotFoundPage from "./pages/NotFoundPage";
+import {
+  getShowcaseVehicleSlug,
+  isVehicleBookingDestination,
+  SECTION_NAVIGATION_EVENT
+} from "./utils/sectionNavigation";
 
 const VehicleDetailPage = lazy(() => import("./pages/VehicleDetailPage"));
 
@@ -114,12 +119,15 @@ function ScrollToTop() {
   const location = useLocation();
 
   useEffect(() => {
+    // HomePage handles these targets after its async content has settled.
+    if (getShowcaseVehicleSlug(location) || isVehicleBookingDestination(location)) return;
+
     if (location.hash) {
       return scheduleHashTargetScroll(location.hash);
     }
 
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-  }, [location.pathname, location.hash, location.key]);
+  }, [location]);
 
   useEffect(() => {
     let cancelSectionNavigation = () => {};
@@ -158,6 +166,7 @@ export default function App() {
             </Suspense>
           }
         />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>
   );

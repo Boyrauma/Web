@@ -114,10 +114,10 @@ JWT_SECRET=your_strong_secret
 
 ### 5.3. Khoi tao PostgreSQL sach
 
+Chỉ chạy phần khôi phục trên máy mới hoặc môi trường riêng có volume PostgreSQL trống. Nếu máy đang phục vụ website, cập nhật code theo mục 6.
+
 ```bash
 cd /opt/nhaxedinhdung
-docker compose down -v 2>/dev/null || true
-docker rm -f dinhdung-postgres dinhdung-backend dinhdung-frontend dinhdung-admin 2>/dev/null || true
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d postgres
 ```
 
@@ -198,20 +198,14 @@ git push origin main
 
 ### Ubuntu
 
-```bash
-cd /opt/nhaxedinhdung
-git pull origin main
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
-docker compose exec backend npx prisma migrate deploy
-```
+Dùng [lệnh cập nhật máy đang chạy trong hướng dẫn Ubuntu](UBUNTU_DEPLOY_NOTE.md#72-tren-ubuntu). Script sao lưu dữ liệu trước khi dựng lại container. Việc dọn ảnh mồ côi chạy riêng khi cần.
 
 ## 6.1. Backup nhanh tren Ubuntu
 
 Neu server dang chay on dinh va ban muon backup nhanh ca `DB + uploads + .env`:
 
 ```bash
-chmod +x /opt/nhaxedinhdung/scripts/backup-prod.sh
-/opt/nhaxedinhdung/scripts/backup-prod.sh
+cd /opt/nhaxedinhdung && APP_DIR="$PWD" bash scripts/backup-prod.sh
 ```
 
 Backup se nam o:

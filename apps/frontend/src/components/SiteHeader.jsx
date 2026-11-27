@@ -10,7 +10,7 @@ const navItems = [
   { href: "#booking", label: "Đặt lịch" }
 ];
 
-export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl }) {
+export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bookingHref }) {
   const location = useLocation();
   const displayName = siteName ?? "Nhà xe Định Dung";
   const resolvedTagline =
@@ -20,6 +20,7 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl }) 
   const [activeHash, setActiveHash] = useState(location.hash);
   const resolveHref = (item) => {
     if (item.external) return item.href;
+    if (item.href === "#booking" && bookingHref) return bookingHref;
     return location.pathname === "/" ? item.href : `/${item.href}`;
   };
   const handleShortcutClick = (event, item) => {

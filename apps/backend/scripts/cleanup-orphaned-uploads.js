@@ -2,11 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
+import { getVehiclePreviewParent, isProtectedUpload } from "../src/utils/vehiclePreviews.js";
 
 dotenv.config();
 
 const prisma = new PrismaClient();
 const uploadRoot = path.resolve(process.cwd(), process.env.UPLOAD_DIR ?? "uploads");
+const minimumAgeMs = 24 * 60 * 60 * 1000;
+const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
+const manifestUrl = new URL("../packaged-uploads/manifest.json", import.meta.url);
 
 function isManagedImageUrl(value) {
   return typeof value === "string" && /^\/(image|uploads)\//.test(value);
@@ -28,7 +32,12 @@ function walkFiles(rootDirectory) {
         continue;
       }
 
-      files.push(path.relative(rootDirectory, fullPath).replace(/\\/g, "/"));
+      if (!entry.isFile()) continue;
+
+      const relativePath = path.relative(rootDirectory, fullPath).replace(/\\/g, "/");
+      if (imageExtensions.has(path.extname(entry.name).toLowerCase()) || getVehiclePreviewParent(relativePath)) {
+        files.push(relativePath);
+      }
     }
   }
 
@@ -40,6 +49,13 @@ function walkFiles(rootDirectory) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  const apply = args.length === 1 && args[0] === "--apply";
+  if (args.length && !apply) {
+    throw new Error("Usage: npm run uploads:cleanup-orphaned [-- --apply]");
+  }
+
+  const cutoff = Date.now() - minimumAgeMs;
   const [vehicleImages, siteSettings] = await Promise.all([
     prisma.vehicleImage.findMany({
       select: {
@@ -58,30 +74,42 @@ async function main() {
       .filter(isManagedImageUrl)
       .map(toRelativeUploadPath)
   );
+  const packagedFiles = new Set(
+    JSON.parse(fs.readFileSync(manifestUrl, "utf8")).files.map((file) => file.path)
+  );
 
   const allFiles = walkFiles(uploadRoot);
-  const orphanedFiles = allFiles.filter((file) => !referencedFiles.has(file));
+  const protectedFiles = new Set([...referencedFiles, ...packagedFiles]);
+  const orphanedFiles = allFiles.filter((file) => !isProtectedUpload(file, protectedFiles));
 
-  let deletedCount = 0;
+  const candidates = [];
+  const deletedFiles = [];
   let deletedBytes = 0;
 
   for (const relativeFilePath of orphanedFiles) {
     const fullPath = path.join(uploadRoot, relativeFilePath);
-    const stats = fs.statSync(fullPath);
+    const stats = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+    if (!stats?.isFile() || stats.mtimeMs >= cutoff) continue;
+
+    candidates.push(relativeFilePath);
+    if (!apply) continue;
+
     fs.unlinkSync(fullPath);
-    deletedCount += 1;
+    deletedFiles.push(relativeFilePath);
     deletedBytes += stats.size;
   }
 
   console.log(
     JSON.stringify(
       {
+        mode: apply ? "apply" : "preview",
         uploadRoot,
         referencedCount: referencedFiles.size,
         scannedCount: allFiles.length,
-        deletedCount,
+        candidates,
+        deletedCount: deletedFiles.length,
         deletedBytes,
-        deletedFiles: orphanedFiles
+        deletedFiles
       },
       null,
       2

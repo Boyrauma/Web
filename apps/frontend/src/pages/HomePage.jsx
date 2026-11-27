@@ -1,4 +1,5 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import BookingSection from "../components/BookingSection";
 import FleetSection from "../components/FleetSection";
 import HeroSection from "../components/HeroSection";
@@ -10,7 +11,8 @@ import StickyContactBar from "../components/StickyContactBar";
 import VehicleGalleryLightbox from "../components/VehicleGalleryLightbox";
 import VehicleShowcaseSection from "../components/VehicleShowcaseSection";
 import { applyDocumentBranding } from "../utils/branding";
-import { applySeo, buildLocalBusinessSchema } from "../utils/seo";
+import { getShowcaseVehicleSlug, isVehicleBookingDestination } from "../utils/sectionNavigation";
+import { applySeo, buildLocalBusinessSchema, resolveCanonicalUrl } from "../utils/seo";
 import {
   createBookingRequest,
   fetchBookingCaptcha,
@@ -93,6 +95,7 @@ function buildFallbackTurnstileState(resetKey) {
 }
 
 const SHOWCASE_PRIORITY_SLUGS = ["vinfat-lux-a2-0", "santafe"];
+const BOOKING_NOTE_MAX_LENGTH = 2000;
 
 export function orderShowcaseVehicles(vehicles) {
   const prioritizedVehicles = SHOWCASE_PRIORITY_SLUGS.flatMap((slug) => {
@@ -120,11 +123,21 @@ export function orderShowcaseVehicles(vehicles) {
 }
 
 export default function HomePage() {
+  const location = useLocation();
+  const { search } = location;
+  const showcaseVehicleSlug = getShowcaseVehicleSlug(location);
+  const isBookingDestination = isVehicleBookingDestination(location);
+  const bookingVehicleSlug = new URLSearchParams(search).get("xe");
+  const explicitBookingKey =
+    isBookingDestination && location.state?.prefillBookingVehicle ? location.key : null;
+  const previousBookingVehicleSlug = useRef(bookingVehicleSlug);
+  const bookingHref = `/${search}#booking`;
   const bookingSectionRef = useRef(null);
+  const showcasePanelRef = useRef(null);
   const [siteSettings, setSiteSettings] = useState([]);
   const [services, setServices] = useState([]);
   const [vehicleCategories, setVehicleCategories] = useState([]);
-  const [selectedVehicleSlug, setSelectedVehicleSlug] = useState("");
+  const [selectedVehicleSlug, setSelectedVehicleSlug] = useState(null);
   const [selectedImageUrl, setSelectedImageUrl] = useState("");
   const [fleetGalleryState, setFleetGalleryState] = useState({
     open: false,
@@ -140,6 +153,7 @@ export default function HomePage() {
     passengerCount: "",
     pickupLocation: "",
     dropoffLocation: "",
+    vehicleSlug: bookingVehicleSlug ?? "",
     note: "",
     captchaAnswer: "",
     website: ""
@@ -167,6 +181,16 @@ export default function HomePage() {
   });
 
   useEffect(() => {
+    const previousSlug = previousBookingVehicleSlug.current;
+    previousBookingVehicleSlug.current = bookingVehicleSlug;
+    if (!bookingVehicleSlug || (bookingVehicleSlug === previousSlug && !explicitBookingKey)) return;
+
+    setFormData((current) => current.vehicleSlug === bookingVehicleSlug
+      ? current
+      : { ...current, vehicleSlug: bookingVehicleSlug });
+  }, [bookingVehicleSlug, explicitBookingKey]);
+
+  useEffect(() => {
     let ignore = false;
 
     async function loadPageData() {
@@ -181,11 +205,6 @@ export default function HomePage() {
           setSiteSettings(settingsData);
           setServices(servicesData);
           setVehicleCategories(categoriesData);
-          const firstVehicle = orderShowcaseVehicles(
-            categoriesData.flatMap((category) => category.vehicles ?? [])
-          )[0];
-          setSelectedVehicleSlug(firstVehicle?.slug ?? "");
-          setSelectedImageUrl(firstVehicle?.images?.[0]?.imageUrl ?? "");
           setPageState({ loading: false, error: "" });
         }
       } catch (error) {
@@ -201,6 +220,28 @@ export default function HomePage() {
       ignore = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (pageState.loading || (!isBookingDestination && !showcaseVehicleSlug)) return;
+
+    const frameId = window.requestAnimationFrame(() => {
+      if (window.location.hash !== location.hash) return;
+
+      const target = isBookingDestination
+        ? bookingSectionRef.current
+        : showcasePanelRef.current ?? document.getElementById("showcase-xe");
+      if (!target) return;
+
+      const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+      if (!isBookingDestination && target === showcasePanelRef.current) {
+        target.focus({ preventScroll: true });
+      }
+      const top = window.scrollY + target.getBoundingClientRect().top - headerBottom;
+      window.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isBookingDestination, location.hash, location.key, pageState.loading, showcaseVehicleSlug]);
 
   useEffect(() => {
     const bookingSection = bookingSectionRef.current;
@@ -389,7 +430,7 @@ export default function HomePage() {
       schema: buildLocalBusinessSchema({
         siteName,
         description,
-        url: window.location.origin,
+        url: resolveCanonicalUrl("/"),
         image: heroBackgroundUrl || siteLogoUrl || "/favicon.svg",
         logo: siteLogoUrl || "/favicon.svg",
         hotline: settingsMap.hotline,
@@ -428,10 +469,22 @@ export default function HomePage() {
     [flattenedVehicles]
   );
 
-  const selectedVehicle = useMemo(
-    () => flattenedVehicles.find((vehicle) => vehicle.slug === selectedVehicleSlug) ?? null,
-    [flattenedVehicles, selectedVehicleSlug]
+  const bookingVehicle = flattenedVehicles.find((vehicle) => vehicle.slug === formData.vehicleSlug);
+  const bookingVehicleName = bookingVehicle?.name?.trim();
+  const bookingVehicleNote = bookingVehicleName
+    ? `Mẫu xe mong muốn: ${bookingVehicleName}`.slice(0, BOOKING_NOTE_MAX_LENGTH)
+    : "";
+  const noteMaxLength = Math.max(
+    0,
+    BOOKING_NOTE_MAX_LENGTH - (bookingVehicleNote ? bookingVehicleNote.length + 1 : 0)
   );
+  const bookingNote = [bookingVehicleNote, formData.note.trim()].filter(Boolean).join("\n");
+
+  const preferredVehicleSlug = selectedVehicleSlug ?? showcaseVehicleSlug ?? bookingVehicleSlug;
+  const selectedVehicle =
+    showcaseVehicles.find((vehicle) => vehicle.slug === preferredVehicleSlug) ??
+    showcaseVehicles[0] ??
+    null;
 
   const selectedVehicleGallery = useMemo(
     () =>
@@ -442,10 +495,11 @@ export default function HomePage() {
     [selectedVehicle]
   );
 
-  useEffect(() => {
-    if (!selectedVehicleGallery.length) return;
-    setSelectedImageUrl(selectedVehicleGallery[0].imageUrl);
-  }, [selectedVehicleSlug, selectedVehicleGallery]);
+  function handleSelectShowcaseVehicle(slug) {
+    if (slug === selectedVehicle?.slug) return;
+    setSelectedVehicleSlug(slug);
+    setSelectedImageUrl("");
+  }
 
   async function refreshCaptcha() {
     setCaptchaState((current) => ({
@@ -561,6 +615,10 @@ export default function HomePage() {
       return "Vui lòng chọn ngày đi hợp lệ.";
     }
 
+    if (bookingNote.length > BOOKING_NOTE_MAX_LENGTH) {
+      return `Vui lòng rút gọn ghi chú còn tối đa ${noteMaxLength} ký tự.`;
+    }
+
     if (!captchaState.token) {
       return "Không thể tải captcha. Vui lòng thử lại sau ít phút.";
     }
@@ -628,7 +686,7 @@ export default function HomePage() {
         passengerCount: formData.passengerCount.trim(),
         pickupLocation: formData.pickupLocation.trim(),
         dropoffLocation: formData.dropoffLocation.trim(),
-        note: formData.note.trim(),
+        note: bookingNote,
         bookingCaptchaToken: captchaState.token,
         bookingCaptchaAnswer: formData.captchaAnswer.trim(),
         bookingProofNonce: captchaState.proofNonce,
@@ -640,7 +698,8 @@ export default function HomePage() {
         message: "Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.",
         error: ""
       });
-      setFormData({
+      setFormData((current) => ({
+        ...current,
         customerName: "",
         phoneNumber: "",
         tripDate: "",
@@ -650,7 +709,7 @@ export default function HomePage() {
         note: "",
         captchaAnswer: "",
         website: ""
-      });
+      }));
       await refreshCaptcha();
     } catch (error) {
       setFormData((current) => ({
@@ -669,6 +728,7 @@ export default function HomePage() {
         siteTagline={settingsMap.site_tagline}
         hotline={settingsMap.hotline}
         logoUrl={siteLogoUrl}
+        bookingHref={bookingHref}
       />
       <main id="main-content" tabIndex="-1">
         <HeroSection
@@ -685,12 +745,13 @@ export default function HomePage() {
         />
         <VehicleShowcaseSection
           flattenedVehicles={showcaseVehicles}
-          selectedVehicleSlug={selectedVehicleSlug}
-          setSelectedVehicleSlug={setSelectedVehicleSlug}
+          setSelectedVehicleSlug={handleSelectShowcaseVehicle}
           selectedVehicle={selectedVehicle}
           selectedVehicleGallery={selectedVehicleGallery}
           selectedImageUrl={selectedImageUrl}
           setSelectedImageUrl={setSelectedImageUrl}
+          panelRef={showcasePanelRef}
+          hotline={settingsMap.hotline}
         />
         <ServicesSection
           services={services}
@@ -704,7 +765,9 @@ export default function HomePage() {
           onBookingIntent={handleBookingIntent}
           hotline={settingsMap.hotline}
           address={settingsMap.address}
-          formData={formData}
+          formData={{ ...formData, vehicleSlug: bookingVehicle?.slug ?? "" }}
+          vehicles={showcaseVehicles}
+          noteMaxLength={noteMaxLength}
           submitState={submitState}
           captchaState={captchaState}
           turnstileState={turnstileState}
@@ -723,7 +786,11 @@ export default function HomePage() {
         groupLink={settingsMap.group_link}
         logoUrl={siteLogoUrl}
       />
-      <StickyContactBar hotline={settingsMap.hotline} groupLink={settingsMap.group_link} />
+      <StickyContactBar
+        hotline={settingsMap.hotline}
+        groupLink={settingsMap.group_link}
+        bookingHref={bookingHref}
+      />
       {fleetGalleryState.open ? (
         <VehicleGalleryLightbox
           gallery={fleetGalleryState.images}

@@ -1,4 +1,5 @@
 import { getExteriorVehicleImages } from "../utils/vehicleImages";
+import VehiclePreviewImage from "./VehiclePreviewImage";
 
 function dedupeImages(images) {
   return images.filter(
@@ -77,18 +78,19 @@ export default function FleetSection({ vehicleCategories, resolveAssetUrl, onOpe
           {groups.map((group) => (
             <article
               key={group.title}
-              className="reveal-card hover-lift flex h-full min-h-[472px] flex-col overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-sm transition hover:shadow-premium"
+              className="reveal-card hover-lift flex h-full flex-col overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-sm transition hover:shadow-premium"
             >
               <button
                 type="button"
                 onClick={() => onOpenGallery?.(group.title, group.images, 0)}
-                className="group relative block h-[264px] w-full shrink-0 overflow-hidden bg-slate-100 text-left"
+                className="relative block h-[264px] w-full shrink-0 cursor-zoom-in overflow-hidden bg-slate-100 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-brand-amber"
                 aria-label={`Mở bộ ảnh ${group.title}`}
               >
                 <div className="vehicle-stage vehicle-stage-card h-full w-full">
-                  <img
+                  <VehiclePreviewImage
                     src={group.images[0]?.fullUrl ?? "/assets/xecountybonghoi.jpg"}
                     alt={group.images[0]?.altText ?? group.title}
+                    size={640}
                     loading="lazy"
                     decoding="async"
                     className="vehicle-stage-image vehicle-stage-image-card transition duration-300"
@@ -104,21 +106,11 @@ export default function FleetSection({ vehicleCategories, resolveAssetUrl, onOpe
                 </div>
               </button>
 
-              <div className="flex flex-1 flex-col space-y-4 p-6">
+              <div className="space-y-3 p-6">
                 <h3 className="text-2xl font-extrabold text-brand-navy">{group.title}</h3>
-                <p className="min-h-[88px] text-slate-600">
+                <p className="text-slate-600">
                   {group.description || "Nhóm xe đang được dùng cho các chuyến thực tế của nhà xe."}
                 </p>
-
-                <div className="mt-auto flex flex-wrap gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenGallery?.(group.title, group.images, 0)}
-                    className="inline-flex rounded-full border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 transition hover:border-brand-amber hover:text-brand-amber"
-                  >
-                    Xem ảnh xe
-                  </button>
-                </div>
               </div>
             </article>
           ))}

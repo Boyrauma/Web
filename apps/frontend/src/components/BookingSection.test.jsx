@@ -62,6 +62,7 @@ describe("BookingSection", () => {
     expect(screen.getByRole("spinbutton", { name: "Số người" }).max).toBe("200");
     expect(screen.getByRole("textbox", { name: "Điểm đón" }).maxLength).toBe(200);
     expect(screen.getByRole("textbox", { name: "Điểm đến" }).maxLength).toBe(200);
-    expect(screen.getByRole("textbox", { name: "Nhu cầu chi tiết" }).maxLength).toBe(2000);
+    expect(screen.getByRole("combobox", { name: "Mẫu xe mong muốn" }).required).toBe(false);
+    expect(screen.getByRole("textbox", { name: "Ghi chú" }).maxLength).toBe(2000);
   });
 });

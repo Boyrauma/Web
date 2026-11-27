@@ -24,6 +24,7 @@ import { hashPassword } from "../utils/auth.js";
 import { ALL_ADMIN_PERMISSIONS, resolveAdminPermissions } from "../utils/adminPermissions.js";
 import { normalizePhoneKey } from "../utils/phone.js";
 import { ensureDefaultSiteSettings } from "../utils/siteSettings.js";
+import { generateVehiclePreviews } from "../utils/vehiclePreviews.js";
 
 const router = Router();
 
@@ -2824,6 +2825,12 @@ router.post(
         })
       )
     );
+
+    for (const file of optimizedFiles) {
+      await generateVehiclePreviews(file.path).catch((error) => {
+        console.warn(`Could not generate previews for ${file.filename}: ${error.message}`);
+      });
+    }
 
     return response.status(201).json(createdImages);
   }

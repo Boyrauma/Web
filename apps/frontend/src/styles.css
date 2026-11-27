@@ -267,6 +267,48 @@ input.field.field-date {
     0 1px 6px rgba(7, 14, 27, 0.34);
 }
 
+.vehicle-detail-content {
+  container-type: inline-size;
+  container-name: vehicle-detail;
+}
+
+.vehicle-info-card {
+  container-type: inline-size;
+  container-name: vehicle-info;
+}
+
+@container vehicle-detail (min-width: 39rem) {
+  .vehicle-detail-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container vehicle-info (min-width: 20rem) {
+  .vehicle-info-pairs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @supports (grid-template-rows: subgrid) {
+    .vehicle-info-pairs {
+      row-gap: 0;
+    }
+
+    .vehicle-suggestion-group,
+    .vehicle-suggestion-points {
+      display: grid;
+      grid-template-rows: subgrid;
+    }
+
+    .vehicle-suggestion-group {
+      grid-row: span 3;
+    }
+
+    .vehicle-suggestion-points {
+      grid-row: span 2;
+    }
+  }
+}
+
 .vehicle-stage {
   position: relative;
   display: flex;
@@ -276,10 +318,13 @@ input.field.field-date {
   background: #ecf1f6;
 }
 
-.vehicle-stage-card,
-.vehicle-stage-showcase,
-.vehicle-stage-detail {
+.vehicle-stage-card {
   padding: 0;
+}
+
+.vehicle-stage-preview {
+  min-height: clamp(16rem, 44vh, 25rem);
+  min-height: clamp(16rem, min(44svh, 95cqw), 25rem);
 }
 
 .vehicle-stage-lightbox {
@@ -300,8 +345,11 @@ input.field.field-date {
   object-position: center 62%;
 }
 
-.vehicle-stage-image-showcase {
-  object-position: center 62%;
+.vehicle-stage-preview .vehicle-stage-image {
+  position: absolute;
+  inset: 0;
+  object-fit: contain;
+  transform: none;
 }
 
 .vehicle-stage-image-backdrop {
@@ -322,10 +370,6 @@ input.field.field-date {
   object-fit: contain;
   object-position: center center;
   padding: clamp(0.5rem, 1.2vw, 0.9rem);
-  transform: none;
-}
-
-.vehicle-stage-detail:hover .vehicle-stage-image-portrait {
   transform: none;
 }
 

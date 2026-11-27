@@ -131,8 +131,9 @@ export async function optimizeStoredImageFile(
   }
 
   const optimizedPath = buildOptimizedFilePath(file.path);
+  const originalImage = await fs.promises.readFile(file.path);
 
-  await sharp(file.path)
+  const optimizedImage = await sharp(originalImage)
     .rotate()
     .resize({
       width: maxWidth,
@@ -141,7 +142,8 @@ export async function optimizeStoredImageFile(
       withoutEnlargement: true
     })
     .webp({ quality })
-    .toFile(optimizedPath);
+    .toBuffer();
+  await fs.promises.writeFile(optimizedPath, optimizedImage);
 
   if (optimizedPath !== file.path) {
     await fs.promises.unlink(file.path).catch(() => undefined);

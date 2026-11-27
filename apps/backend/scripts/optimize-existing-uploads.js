@@ -3,6 +3,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import sharp from "sharp";
 import { PrismaClient } from "@prisma/client";
+import { generateVehiclePreviews } from "../src/utils/vehiclePreviews.js";
 
 dotenv.config();
 
@@ -124,6 +125,12 @@ async function migrateVehicleImages() {
       await prisma.vehicleImage.update({
         where: { id: image.id },
         data: { imageUrl: nextUrl }
+      });
+    }
+
+    if (path.dirname(optimized.filePath) === path.join(uploadRoot, "vehicles")) {
+      await generateVehiclePreviews(optimized.filePath).catch((error) => {
+        console.warn(`Could not generate previews for ${path.basename(optimized.filePath)}: ${error.message}`);
       });
     }
 

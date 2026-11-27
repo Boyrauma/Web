@@ -35,6 +35,8 @@ Lưu ý dữ liệu:
 
 ## Deploy public trên Ubuntu
 
+Nếu website đã chạy trên Ubuntu, dùng [hướng dẫn cập nhật máy đang chạy](UBUNTU_DEPLOY_NOTE.md#72-tren-ubuntu). Các bước bên dưới dành cho lần cài đặt đầu tiên.
+
 Các file production đã có sẵn:
 
 - `docker-compose.prod.yml`
