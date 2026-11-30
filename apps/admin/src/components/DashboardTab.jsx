@@ -191,12 +191,12 @@ function countUnpaidPayments(payments = []) {
 }
 
 export default function DashboardTab({
-  stats,
+  vehicleCount,
   bookings,
   scheduleNotes,
   trips,
   drivers,
-  pendingBookings,
+  bookingQueueCount,
   assignedDrivers,
   busyVehicles,
   payments = [],
@@ -221,167 +221,84 @@ export default function DashboardTab({
   ).length;
   const unpaidPaymentCount = countUnpaidPayments(payments);
   const dueReminderCount = countDueReminders(reminders, today);
-  const todayWorkCards = [
+  const workflowSteps = [
     {
-      label: "Đơn đặt xe cần xử lý",
-      value: pendingBookings.length,
-      description: "Gọi khách, chốt lịch, gán xe hoặc tài xế.",
-      action: "Mở đơn đặt xe",
-      onClick: handleOpenBookings,
-      className: "border-amber-200 bg-amber-50"
+      label: "Đơn đặt xe",
+      value: bookingQueueCount ?? "—",
+      detail: "Đơn cần xác nhận hoặc phân công",
+      onClick: handleOpenBookings
     },
     {
-      label: "Lịch xe hôm nay",
+      label: "Lịch xe",
       value: todayScheduleItemCount,
-      description: "Theo dõi xe và tài xế đã được điều phối.",
-      action: "Mở lịch xe",
-      onClick: handleOpenScheduleNotes,
-      className: "border-sky-200 bg-sky-50"
+      detail: "Lịch đang điều phối hôm nay",
+      onClick: handleOpenScheduleNotes
     },
     {
-      label: "Chuyến đi hôm nay",
+      label: "Chuyến đi",
       value: todayTripCount,
-      description: "Theo dõi chuyến đã xác nhận, đang chạy hoặc cần hoàn tất.",
-      action: "Mở chuyến đi",
-      onClick: handleOpenTrips,
-      className: "border-indigo-200 bg-indigo-50"
+      detail: "Chuyến cần theo dõi hôm nay",
+      onClick: handleOpenTrips
     },
     {
-      label: "Chưa thu tiền",
+      label: "Thu tiền chuyến",
       value: unpaidPaymentCount,
-      description: "Ghi nhận các khoản thu sau chuyến.",
-      action: "Mở thu tiền chuyến",
-      onClick: handleOpenVehicleTripPayments,
-      className: "border-emerald-200 bg-emerald-50"
+      detail: "Khoản chưa thu đủ",
+      onClick: handleOpenVehicleTripPayments
     }
   ];
 
   return (
     <>
-      <section className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-        {stats.map((item) => (
-          <div key={item.label} className="admin-card admin-kpi rounded-[1.25rem] p-6">
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-admin-steel">
-              {item.label}
-            </p>
-            <p className="admin-title mt-4 text-4xl font-extrabold text-admin-ink">{item.value}</p>
-          </div>
-        ))}
-      </section>
-
-      <section className="mt-8 grid gap-4 xl:grid-cols-4">
-        {todayWorkCards.map((item) => (
-          <article
-            key={item.label}
-            className={`admin-card rounded-[1.25rem] border p-6 ${item.className}`}
-          >
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-admin-steel">
-              {item.label}
-            </p>
-            <p className="admin-title mt-4 text-4xl font-extrabold text-admin-ink">
-              {item.value}
-            </p>
-            <p className="mt-2 min-h-[44px] text-sm leading-6 text-admin-steel">
-              {item.description}
-            </p>
-            <button type="button" className="admin-button-ghost mt-5 !py-2" onClick={item.onClick}>
-              {item.action}
-            </button>
-          </article>
-        ))}
-      </section>
-
-      <section className="mt-8 grid gap-6 2xl:grid-cols-[minmax(0,1.2fr)_420px]">
-        <div className="space-y-6">
-          <div className="admin-card rounded-[1.25rem] p-6">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h3 className="admin-title text-2xl font-extrabold text-admin-ink">
-                  Luồng xử lý hôm nay
-                </h3>
-                <p className="mt-2 text-sm text-admin-steel">
-                  Khi xác nhận xong, dữ liệu tự chuyển sang bước tiếp theo để tránh nhập trùng.
-                </p>
-              </div>
+      <section aria-labelledby="dashboard-workflow" className="admin-card mt-6 rounded-[1.25rem] p-4 sm:p-5">
+        <h3 id="dashboard-workflow" className="admin-title text-xl font-extrabold text-admin-ink">
+          Luồng xử lý
+        </h3>
+        <ol className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {workflowSteps.map((item, index) => (
+            <li key={item.label} className="min-w-0">
               <button
                 type="button"
-                onClick={handleOpenBookings}
-                className="admin-button-ghost"
+                disabled={!item.onClick}
+                onClick={item.onClick}
+                className="flex h-full w-full cursor-pointer flex-col gap-1.5 rounded-[0.9rem] border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:border-teal-300 hover:bg-teal-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-default disabled:hover:border-slate-200 disabled:hover:bg-slate-50 motion-reduce:transition-none"
               >
-              Mở đơn đặt xe
+                <span className="w-full text-sm font-extrabold text-admin-ink">
+                  {index + 1}. {item.label}
+                </span>
+                <span className="text-2xl font-extrabold tabular-nums text-admin-ink">
+                  {item.onClick ? item.value : "—"}
+                </span>
+                <span className="text-xs font-semibold leading-5 text-admin-steel">
+                  {item.onClick ? item.detail : "Không có quyền truy cập"}
+                </span>
               </button>
-            </div>
+            </li>
+          ))}
+        </ol>
 
-            <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
-                  1. Đơn đặt xe
-                </p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {pendingBookings.length}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Chờ xác nhận</p>
-              </div>
-
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
-                  2. Lịch xe
-                </p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {todayScheduleItemCount}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Đang điều phối hôm nay</p>
-              </div>
-
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
-                  3. Chuyến đi
-                </p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {todayTripCount}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Cần theo dõi trong hôm nay</p>
-              </div>
-
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
-                  4. Thu tiền chuyến
-                </p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {unpaidPaymentCount}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Chưa thu hoặc chưa chốt</p>
-              </div>
-
-            </div>
-            <h4 className="mt-6 text-sm font-extrabold uppercase tracking-[0.16em] text-admin-steel">Nguồn lực & nhắc việc hôm nay</h4>
-            <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">Tài xế đang có lịch</p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {assignedDrivers.length}/{drivers.length}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Đã có lịch / tổng tài xế</p>
-              </div>
-
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">Xe đang sử dụng</p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {busyVehicles.length}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Xe đang dùng trong ngày</p>
-              </div>
-
-              <div className="rounded-[1rem] bg-slate-50 px-4 py-4">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">Nhắc việc đến hạn</p>
-                <p className="mt-3 text-2xl font-extrabold text-admin-ink">
-                  {dueReminderCount}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-admin-steel">Đến hạn trong ngày</p>
-              </div>
-            </div>
+        <dl className="mt-4 grid gap-x-4 gap-y-2 border-t border-slate-200 pt-3 sm:grid-cols-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <dt className="text-sm text-admin-steel">Tài xế đã có lịch</dt>
+            <dd className="shrink-0 text-sm font-extrabold tabular-nums text-admin-ink">
+              {assignedDrivers.length}/{drivers.length}
+            </dd>
           </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <dt className="text-sm text-admin-steel">Xe đang sử dụng</dt>
+            <dd className="shrink-0 text-sm font-extrabold tabular-nums text-admin-ink">
+              {busyVehicles.length}/{vehicleCount ?? "—"}
+            </dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <dt className="text-sm text-admin-steel">Nhắc việc đến hạn</dt>
+            <dd className="shrink-0 text-sm font-extrabold tabular-nums text-admin-ink">{dueReminderCount}</dd>
+          </div>
+        </dl>
+      </section>
 
+      <section className="mt-6 grid gap-6 2xl:grid-cols-[minmax(0,1.2fr)_420px]">
+        <div className="min-w-0 space-y-6">
           <div className="admin-card rounded-[1.25rem] p-6">
             <div className="flex items-center justify-between gap-4">
               <div>
@@ -429,7 +346,7 @@ export default function DashboardTab({
                     </div>
                     <div className="mt-3 space-y-2">
                       {dayItems.slice(0, 2).map((item) => renderCalendarItem(item))}
-                      {dayItems.length > 2 ? (
+                      {dayItems.length > 2 && handleOpenScheduleNotes ? (
                         <button
                           type="button"
                           onClick={handleOpenScheduleNotes}
@@ -449,14 +366,16 @@ export default function DashboardTab({
         <div className="space-y-6">
           <div className="admin-card rounded-[1.25rem] p-6">
             <div className="flex items-center justify-between gap-4">
-              <h3 className="admin-title text-2xl font-extrabold text-admin-ink">Yêu cầu gần đây</h3>
-              <button
-                type="button"
-                onClick={handleOpenBookings}
-                className="text-sm font-bold text-admin-ink"
-              >
-                Xem tất cả
-              </button>
+              <h3 className="admin-title text-2xl font-extrabold text-admin-ink">Đơn đặt xe gần đây</h3>
+              {handleOpenBookings ? (
+                <button
+                  type="button"
+                  onClick={handleOpenBookings}
+                  className="text-sm font-bold text-admin-ink"
+                >
+                  Xem danh sách
+                </button>
+              ) : null}
             </div>
             <div className="mt-6 space-y-3">
               {recentRequests.map((item) => (

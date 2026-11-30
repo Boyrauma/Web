@@ -67,6 +67,8 @@ Luồng deploy khuyến nghị:
    - `systemctl reload nginx`
 6. Cấp SSL bằng Certbot sau khi domain đã trỏ đúng về server
 
+Docker và `scripts/update-prod.sh` dùng `/ready` để kiểm tra backend đã kết nối được PostgreSQL. Có thể kiểm tra ở `http://127.0.0.1:8080/ready` trên máy chủ. Endpoint `/health` vẫn kiểm tra tiến trình backend.
+
 Tai lieu restore day du:
 
 - xem `BACKUP_RESTORE.md` de backup va dung lai `DB + uploads + .env`

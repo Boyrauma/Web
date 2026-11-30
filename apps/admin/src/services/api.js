@@ -540,6 +540,24 @@ export function connectBookingStream(token, { onMessage, onError }) {
   };
 }
 
+export async function createBooking(token, payload) {
+  const response = await apiFetch(`${API_URL}/admin/booking-requests`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(payload)
+  });
+  const data = await readJsonResponse(response);
+
+  if (!response.ok) {
+    throw new Error(data?.message ?? "Không thể tạo đơn đặt xe");
+  }
+
+  return data;
+}
+
 export async function updateBookingStatus(token, id, status) {
   const response = await apiFetch(`${API_URL}/admin/booking-requests/${id}/status`, {
     method: "PATCH",
@@ -1210,6 +1228,7 @@ export async function fetchTripsPage(token, filters = {}) {
     status: filters.status ?? "all"
   });
   if (filters.search?.trim()) searchParams.set("search", filters.search.trim());
+  if (filters.id) searchParams.set("id", filters.id);
   if (filters.dateStart) searchParams.set("dateStart", filters.dateStart);
   if (filters.dateEnd) searchParams.set("dateEnd", filters.dateEnd);
   const response = await apiFetch(`${API_URL}/admin/trips/page?${searchParams}`, {

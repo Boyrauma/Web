@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
+import { asyncHandler } from "../middlewares/asyncHandler.js";
 import { resolvePublicBaseUrl } from "../utils/publicBaseUrl.js";
 
 const router = Router();
@@ -24,7 +25,7 @@ function getPublicBaseUrl(request) {
   });
 }
 
-router.get("/sitemap.xml", async (request, response) => {
+router.get("/sitemap.xml", asyncHandler(async (request, response) => {
   const baseUrl = getPublicBaseUrl(request);
   const [vehicles, latestService, latestSiteSetting] = await Promise.all([
     prisma.vehicle.findMany({
@@ -75,6 +76,6 @@ router.get("/sitemap.xml", async (request, response) => {
   response.type("application/xml");
   response.setHeader("Cache-Control", "public, max-age=300");
   response.send(xml);
-});
+}));
 
 export default router;

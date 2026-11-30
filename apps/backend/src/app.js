@@ -5,7 +5,8 @@ import morgan from "morgan";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { env } from "./config/env.js";
-import healthRoutes from "./routes/health.routes.js";
+import { prisma } from "./config/prisma.js";
+import { createHealthRoutes } from "./routes/health.routes.js";
 import metaRoutes from "./routes/meta.routes.js";
 import publicRoutes from "./routes/public.routes.js";
 import seoPageRoutes from "./routes/seoPage.routes.js";
@@ -84,7 +85,7 @@ app.get("/", (request, response) => {
   });
 });
 
-app.use("/health", healthRoutes);
+app.use(createHealthRoutes(() => prisma.$queryRaw`SELECT 1`));
 app.use("/", metaRoutes);
 app.use("/seo-pages", seoPageRoutes);
 app.use("/api", publicRoutes);

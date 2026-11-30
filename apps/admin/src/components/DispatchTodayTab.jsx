@@ -183,7 +183,7 @@ export default function DispatchTodayTab({
     {
       label: "Lịch chạy",
       value: activeScheduleCount,
-      note: `${todayBookings.length} booking, ${todayTrips.length} chuyến`
+      note: `${todayBookings.length} đơn đặt xe, ${todayTrips.length} chuyến đi`
     },
     {
       label: "Xe đang dùng",
@@ -193,7 +193,7 @@ export default function DispatchTodayTab({
     {
       label: "Chưa thu tiền",
       value: unpaidPayments.length,
-      note: "Cần kiểm tra trong tab Tiền xe"
+      note: "Xem trong mục Thu tiền chuyến"
     }
   ];
 
@@ -221,11 +221,11 @@ export default function DispatchTodayTab({
                 Lịch chạy hôm nay
               </h3>
               <p className="mt-2 text-sm text-admin-steel">
-                Tập trung vào khách, giờ đi, lộ trình, xe và tài xế. Muốn xử lý sâu thì mở tab Booking.
+                Xem giờ đi, lộ trình, xe và tài xế của từng đơn đặt xe.
               </p>
             </div>
             <button type="button" onClick={handleOpenBookings} className="admin-button-ghost">
-              Mở Booking
+              Mở đơn đặt xe
             </button>
           </div>
 
@@ -303,7 +303,7 @@ export default function DispatchTodayTab({
 
             {!filteredTodayBookings.length ? (
               <div className="rounded-[1.25rem] border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-admin-steel">
-                Không có booking nào khớp với bộ lọc hiện tại.
+                Không có đơn đặt xe phù hợp với bộ lọc.
               </div>
             ) : null}
           </div>

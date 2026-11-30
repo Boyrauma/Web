@@ -14,6 +14,7 @@ function formatDateTime(value) {
 }
 
 const tripStatusOptions = [
+  { value: "queue", label: "Đang xử lý" },
   { value: "all", label: "Tất cả trạng thái" },
   { value: "draft", label: "Bản nháp" },
   { value: "confirmed", label: "Đã xác nhận" },
@@ -72,6 +73,7 @@ export default function TripsTab({
   handleEditTrip,
   handleDeleteTrip,
   handleTripNextStep,
+  canOpenPayments,
   handleOpenTripVoucher,
   resetTripForm
 }) {
@@ -214,7 +216,13 @@ export default function TripsTab({
               onChange={handleTripFormChange}
             >
               {tripStatusOptions
-                .filter((option) => option.value !== "all")
+                .filter((option) => option.value !== "all" && option.value !== "queue")
+                .filter((option) => {
+                  if (!tripForm.bookingIds.length) return true;
+                  return option.value === tripForm.status || (
+                    editingTripId && !["completed", "canceled"].includes(tripForm.status) && option.value === "canceled"
+                  );
+                })
                 .map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
@@ -236,9 +244,9 @@ export default function TripsTab({
 
           <div className="rounded-[1rem] border border-slate-200 bg-slate-50 p-4">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-bold text-admin-ink">Booking đi cùng chuyến</p>
+              <p className="text-sm font-bold text-admin-ink">Đơn đặt xe đi cùng chuyến</p>
               <span className="admin-pill bg-white text-slate-700">
-                {tripForm.bookingIds.length} booking
+                {tripForm.bookingIds.length} đơn
               </span>
             </div>
 
@@ -351,14 +359,14 @@ export default function TripsTab({
           </label>
         </div>
 
-        {(tripQuery.search || tripQuery.status !== "all" || tripQuery.tripDate) && (
+        {(tripQuery.search || tripQuery.status !== "queue" || tripQuery.tripDate || tripQuery.id) && (
           <div className="mt-4 flex flex-wrap gap-3">
             {tripQuery.search ? (
               <span className="admin-pill bg-slate-100 text-slate-700">
                 Từ khóa: {tripQuery.search}
               </span>
             ) : null}
-            {tripQuery.status !== "all" ? (
+            {tripQuery.status !== "queue" ? (
               <span className="admin-pill bg-slate-100 text-slate-700">
                 Trạng thái: {getTripStatusLabel(tripQuery.status)}
               </span>
@@ -375,7 +383,7 @@ export default function TripsTab({
                 onTripQueryChange("reset");
               }}
             >
-              Xóa bộ lọc
+              {tripQuery.id ? "Xem danh sách chuyến" : "Xóa bộ lọc"}
             </button>
           </div>
         )}
@@ -424,10 +432,10 @@ export default function TripsTab({
 
                 <div className="rounded-[1rem] bg-white px-4 py-3">
                   <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
-                    Booking trong chuyến
+                    Đơn đặt xe trong chuyến
                   </p>
                   <p className="mt-2 text-sm font-semibold text-admin-ink">
-                    {trip.bookings?.length ?? 0} booking
+                    {trip.bookings?.length ?? 0} đơn
                   </p>
                 </div>
               </div>
@@ -483,7 +491,7 @@ export default function TripsTab({
                 >
                   In phiếu điều xe
                 </button>
-                {trip.status !== "canceled" ? (
+                {trip.status !== "canceled" && (trip.status !== "completed" || canOpenPayments) ? (
                   <button
                     type="button"
                     className="admin-button-primary"
@@ -495,7 +503,7 @@ export default function TripsTab({
                         ? "Bắt đầu chuyến"
                         : trip.status === "in_progress"
                           ? "Hoàn tất chuyến"
-                          : "Ghi nhận tiền xe"}
+                          : "Mở khoản cần thu"}
                   </button>
                 ) : null}
                 <button

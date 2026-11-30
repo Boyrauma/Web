@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
+import { asyncHandler } from "../middlewares/asyncHandler.js";
 import { createIpRateLimit } from "../middlewares/ipRateLimit.js";
 import { publishBookingEvent } from "../services/bookingEvents.js";
 import { sendBookingCreatedTelegramNotification } from "../services/telegramService.js";
@@ -14,7 +15,7 @@ import {
   BOOKING_PROOF_OF_WORK_DIFFICULTY,
   verifyBookingProofOfWork
 } from "../utils/proofOfWork.js";
-import { normalizePhoneKey } from "../utils/phone.js";
+import { createCustomerBooking } from "../services/createCustomerBooking.js";
 import {
   ensureDefaultSiteSettings,
   PUBLIC_SITE_SETTING_KEYS
@@ -91,7 +92,7 @@ function getRequestIp(request) {
   return request.ip ?? request.socket?.remoteAddress ?? "";
 }
 
-router.get("/site-settings", async (request, response) => {
+router.get("/site-settings", asyncHandler(async (request, response) => {
   await ensureDefaultSiteSettings(prisma);
 
   const settings = await prisma.siteSetting.findMany({
@@ -104,18 +105,18 @@ router.get("/site-settings", async (request, response) => {
   });
 
   return response.json(settings);
-});
+}));
 
-router.get("/services", async (request, response) => {
+router.get("/services", asyncHandler(async (request, response) => {
   const services = await prisma.service.findMany({
     where: { isPublished: true },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
   });
 
   return response.json(services);
-});
+}));
 
-router.get("/vehicle-categories", async (request, response) => {
+router.get("/vehicle-categories", asyncHandler(async (request, response) => {
   const categories = await prisma.vehicleCategory.findMany({
     where: { isPublished: true },
     include: {
@@ -133,9 +134,9 @@ router.get("/vehicle-categories", async (request, response) => {
   });
 
   return response.json(categories);
-});
+}));
 
-router.get("/vehicles/:slug", async (request, response) => {
+router.get("/vehicles/:slug", asyncHandler(async (request, response) => {
   const vehicle = await prisma.vehicle.findUnique({
     where: { slug: request.params.slug },
     include: {
@@ -151,9 +152,9 @@ router.get("/vehicles/:slug", async (request, response) => {
   }
 
   return response.json(vehicle);
-});
+}));
 
-router.get("/booking-captcha", captchaRateLimit, async (request, response) => {
+router.get("/booking-captcha", captchaRateLimit, (request, response) => {
   const challenge = createBookingCaptchaChallenge();
 
   return response.json({
@@ -169,7 +170,7 @@ router.get("/booking-captcha", captchaRateLimit, async (request, response) => {
   });
 });
 
-router.post("/booking-requests", bookingRateLimit, async (request, response) => {
+router.post("/booking-requests", bookingRateLimit, asyncHandler(async (request, response) => {
   const parsed = bookingSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -247,38 +248,15 @@ router.post("/booking-requests", bookingRateLimit, async (request, response) => 
     });
   }
 
-  const customerName = parsed.data.customerName.trim();
-  const phoneNumber = parsed.data.phoneNumber.trim();
-  const phoneKey = normalizePhoneKey(phoneNumber);
-
-  const booking = await prisma.$transaction(async (tx) => {
-    if (phoneKey) {
-      await tx.customer.upsert({
-        where: { phoneKey },
-        update: {
-          fullName: customerName,
-          phoneNumber
-        },
-        create: {
-          fullName: customerName,
-          phoneNumber,
-          phoneKey
-        }
-      });
-    }
-
-    return tx.bookingRequest.create({
-      data: {
-        customerName,
-        phoneNumber,
-        pickupLocation: parsed.data.pickupLocation,
-        dropoffLocation: parsed.data.dropoffLocation,
-        passengerCount: parsed.data.passengerCount,
-        note: parsed.data.note ?? null,
-        tripDate
-      }
-    });
-  });
+  const booking = await prisma.$transaction((tx) => createCustomerBooking(tx, {
+    customerName: parsed.data.customerName,
+    phoneNumber: parsed.data.phoneNumber,
+    pickupLocation: parsed.data.pickupLocation,
+    dropoffLocation: parsed.data.dropoffLocation,
+    passengerCount: parsed.data.passengerCount,
+    note: parsed.data.note ?? null,
+    tripDate
+  }));
 
   publishBookingEvent("booking.created", booking);
   void sendBookingCreatedTelegramNotification(booking).catch((error) => {
@@ -286,6 +264,6 @@ router.post("/booking-requests", bookingRateLimit, async (request, response) => 
   });
 
   return response.status(201).json(booking);
-});
+}));
 
 export default router;

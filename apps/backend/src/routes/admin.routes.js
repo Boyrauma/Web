@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { requireAdminAuth, requireAdminPermission } from "../middlewares/authMiddleware.js";
+import { asyncHandler } from "../middlewares/asyncHandler.js";
 import {
   optimizeStoredImageFile,
   removeUploadedFiles,
@@ -10,6 +11,7 @@ import {
   validateStoredImageFile
 } from "../middlewares/uploadMiddleware.js";
 import { publishBookingEvent, subscribeBookingEvents } from "../services/bookingEvents.js";
+import { createCustomerBooking } from "../services/createCustomerBooking.js";
 import {
   ensureAutomaticReminders,
   processDueReminders,
@@ -29,7 +31,19 @@ import { createVehicleSchema, updateVehicleSchema } from "../utils/vehicleSchema
 
 const router = Router();
 
+const usableScheduleNoteWhere = {
+  status: "scheduled",
+  archivedAt: null,
+  tripDate: { not: null }
+};
+
 const bookingInclude = {
+  scheduleNotes: {
+    where: usableScheduleNoteWhere,
+    select: { id: true },
+    orderBy: { createdAt: "desc" },
+    take: 1
+  },
   trip: {
     select: {
       id: true,
@@ -142,6 +156,23 @@ const tripExpenseInclude = {
 const CUSTOMER_STATUSES = ["regular", "vip", "watchlist", "blocked"];
 const ACTIVE_BOOKING_STATUSES = ["new", "called_back", "confirmed", "assigned", "scheduled"];
 const BOOKING_SCHEDULE_STEP_STATUSES = new Set(["confirmed", "assigned", "scheduled"]);
+const BOOKING_CONTACT_STATUSES = ["new", "contacted", "called_back"];
+const bookingQueueWhere = {
+  tripId: null,
+  tripPayments: { none: { archivedAt: null } },
+  OR: [
+    { status: { in: BOOKING_CONTACT_STATUSES } },
+    {
+      status: { in: [...BOOKING_SCHEDULE_STEP_STATUSES] },
+      scheduleNotes: { none: usableScheduleNoteWhere }
+    }
+  ]
+};
+const TRIP_NEXT_STATUS = {
+  draft: "confirmed",
+  confirmed: "in_progress",
+  in_progress: "completed"
+};
 
 const scheduleNoteInclude = {
   vehicle: {
@@ -159,7 +190,10 @@ const scheduleNoteInclude = {
       tripDate: true,
       pickupLocation: true,
       dropoffLocation: true,
-      status: true
+      status: true,
+      tripId: true,
+      trip: { select: { status: true } },
+      assignedDriverId: true
     }
   }
 };
@@ -351,6 +385,22 @@ function isBookingInScheduleStep(status) {
   return BOOKING_SCHEDULE_STEP_STATUSES.has(status);
 }
 
+function workflowConflict(message) {
+  return Object.assign(new Error(message), { statusCode: 409 });
+}
+
+function isBookingReadyForPayment(booking) {
+  return booking?.status === "completed" && (!booking.tripId || booking.trip?.status === "completed");
+}
+
+function validateBookingStatusChange(booking, nextStatus) {
+  if (booking.status === nextStatus) return;
+
+  if (nextStatus === "completed" || booking.tripId) {
+    throw workflowConflict("Hãy cập nhật trạng thái của đơn tại mục Chuyến đi.");
+  }
+}
+
 function buildScheduleNoteDataFromBooking(booking) {
   if (!booking?.assignedVehicleId) return null;
 
@@ -411,27 +461,20 @@ function buildPaymentDataFromScheduleNote(note) {
   };
 }
 
-async function findPaymentDraft(tx, { scheduleNoteId, bookingRequestId }) {
-  if (scheduleNoteId) {
-    const bySchedule = await tx.vehicleTripPayment.findUnique({
-      where: { scheduleNoteId }
-    });
-    if (bySchedule) return bySchedule;
-  }
-
-  if (bookingRequestId) {
-    return tx.vehicleTripPayment.findUnique({
-      where: { bookingRequestId }
-    });
-  }
-
-  return null;
-}
-
 async function upsertPaymentDraft(tx, sourceData) {
   if (!sourceData?.vehicleId) return null;
 
-  const existingPayment = await findPaymentDraft(tx, sourceData);
+  const byBooking = sourceData.bookingRequestId
+    ? await tx.vehicleTripPayment.findUnique({ where: { bookingRequestId: sourceData.bookingRequestId } })
+    : null;
+  const bySchedule = sourceData.scheduleNoteId
+    ? await tx.vehicleTripPayment.findUnique({ where: { scheduleNoteId: sourceData.scheduleNoteId } })
+    : null;
+  const schedulePayment = sourceData.bookingRequestId && bySchedule?.bookingRequestId &&
+    bySchedule.bookingRequestId !== sourceData.bookingRequestId
+    ? null
+    : bySchedule;
+  const existingPayment = byBooking ?? schedulePayment;
 
   if (existingPayment) {
     if (existingPayment.paymentStatus === "paid" || existingPayment.archivedAt) {
@@ -442,7 +485,7 @@ async function upsertPaymentDraft(tx, sourceData) {
       where: { id: existingPayment.id },
       data: {
         vehicleId: sourceData.vehicleId,
-        scheduleNoteId: existingPayment.scheduleNoteId ?? sourceData.scheduleNoteId ?? null,
+        scheduleNoteId: existingPayment.scheduleNoteId ?? (bySchedule ? null : sourceData.scheduleNoteId),
         bookingRequestId: existingPayment.bookingRequestId ?? sourceData.bookingRequestId ?? null,
         title: sourceData.title,
         customerName: sourceData.customerName,
@@ -456,11 +499,11 @@ async function upsertPaymentDraft(tx, sourceData) {
   }
 
   return tx.vehicleTripPayment.create({
-    data: sourceData
+    data: { ...sourceData, scheduleNoteId: bySchedule ? null : sourceData.scheduleNoteId }
   });
 }
 
-async function upsertScheduleNoteFromBooking(tx, booking) {
+async function upsertScheduleNoteFromBooking(tx, booking, preserveDetails) {
   const scheduleData = buildScheduleNoteDataFromBooking(booking);
   if (!scheduleData) return null;
 
@@ -475,7 +518,13 @@ async function upsertScheduleNoteFromBooking(tx, booking) {
   if (existingNote) {
     return tx.scheduleNote.update({
       where: { id: existingNote.id },
-      data: scheduleData,
+      data: preserveDetails
+        ? {
+            vehicleId: scheduleData.vehicleId,
+            status: scheduleData.status,
+            tripDate: existingNote.tripDate ?? scheduleData.tripDate
+          }
+        : scheduleData,
       include: scheduleNoteInclude
     });
   }
@@ -486,15 +535,23 @@ async function upsertScheduleNoteFromBooking(tx, booking) {
   });
 }
 
-async function ensureWorkflowForBooking(tx, booking) {
-  if (isBookingInScheduleStep(booking.status)) {
-    await upsertScheduleNoteFromBooking(tx, booking);
+async function ensureWorkflowForBooking(tx, booking, { preserveScheduleDetails = false } = {}) {
+  if (isBookingInScheduleStep(booking.status) && booking.assignedVehicleId && booking.tripDate) {
+    await upsertScheduleNoteFromBooking(tx, booking, preserveScheduleDetails);
     return;
   }
 
-  if (booking.status !== "completed") return;
+  if (booking.status !== "completed") {
+    if (!booking.tripId || ["canceled", "cancelled"].includes(booking.status)) {
+      await tx.scheduleNote.updateMany({
+        where: { bookingRequestId: booking.id, archivedAt: null, status: "scheduled" },
+        data: { status: "cancelled" }
+      });
+    }
+    return;
+  }
 
-  const linkedNote = await upsertScheduleNoteFromBooking(tx, booking);
+  const linkedNote = await upsertScheduleNoteFromBooking(tx, booking, preserveScheduleDetails);
   if (linkedNote) {
     await upsertPaymentDraft(tx, buildPaymentDataFromScheduleNote(linkedNote));
     return;
@@ -503,10 +560,97 @@ async function ensureWorkflowForBooking(tx, booking) {
   await upsertPaymentDraft(tx, buildPaymentDataFromBooking(booking));
 }
 
-async function ensureWorkflowForScheduleNote(tx, note) {
+async function ensureWorkflowForScheduleNote(tx, note, previousNote) {
   if (note.status !== "completed") return;
 
+  if (note.bookingRequestId && !isBookingReadyForPayment(note.bookingRequest)) {
+    if (previousNote?.status === "completed" && previousNote.bookingRequestId === note.bookingRequestId) return;
+
+    throw workflowConflict("Hãy hoàn tất chuyến đi của đơn trước khi hoàn tất lịch xe.");
+  }
+
   await upsertPaymentDraft(tx, buildPaymentDataFromScheduleNote(note));
+}
+
+async function validatePaymentOrder(tx, { bookingRequestId, scheduleNoteId }) {
+  const schedule = scheduleNoteId
+    ? await tx.scheduleNote.findUnique({ where: { id: scheduleNoteId }, select: { bookingRequestId: true } })
+    : null;
+  if (scheduleNoteId && !schedule) {
+    throw workflowConflict("Lịch xe đã chọn không còn tồn tại.");
+  }
+  if (schedule?.bookingRequestId && bookingRequestId && schedule.bookingRequestId !== bookingRequestId) {
+    throw workflowConflict("Lịch xe và đơn đặt xe không khớp.");
+  }
+
+  const orderId = bookingRequestId ?? schedule?.bookingRequestId;
+  if (!orderId) return null;
+
+  const booking = await tx.bookingRequest.findUnique({
+    where: { id: orderId },
+    select: { status: true, tripId: true, trip: { select: { status: true } } }
+  });
+  if (!isBookingReadyForPayment(booking)) {
+    throw workflowConflict("Hãy hoàn tất chuyến đi của đơn trước khi ghi nhận tiền xe.");
+  }
+  return orderId;
+}
+
+function buildTripPaymentInput(input) {
+  const paymentStatus = input.paymentStatus ?? "unpaid";
+  return {
+    vehicleId: input.vehicleId,
+    scheduleNoteId: input.scheduleNoteId ?? null,
+    bookingRequestId: input.bookingRequestId ?? null,
+    title: input.title?.trim() || "Tiền xe",
+    customerName: input.customerName ?? null,
+    phoneNumber: input.phoneNumber ?? null,
+    tripDate: input.tripDate ?? null,
+    pickupLocation: input.pickupLocation ?? null,
+    dropoffLocation: input.dropoffLocation ?? null,
+    amount: input.amount ?? null,
+    paymentStatus,
+    collectedAt: input.collectedAt ?? (paymentStatus === "paid" ? new Date() : null),
+    note: input.note ?? null
+  };
+}
+
+async function updateBookingAtCurrentStep(tx, booking, data) {
+  const updatedBooking = { ...booking, ...data };
+  const clearsAssignedDetails = (booking.assignedVehicleId && !updatedBooking.assignedVehicleId) ||
+    (booking.tripDate && !updatedBooking.tripDate);
+  if (booking.tripId && clearsAssignedDetails) {
+    throw workflowConflict("Đơn đã thuộc một chuyến đi. Hãy điều chỉnh xe và thời gian tại mục Chuyến đi.");
+  }
+
+  const { count } = await tx.bookingRequest.updateMany({
+    where: { id: booking.id, tripId: booking.tripId, updatedAt: booking.updatedAt },
+    data
+  });
+
+  if (!count) {
+    throw workflowConflict("Đơn đặt xe vừa thay đổi. Hãy tải lại danh sách.");
+  }
+
+  if (updatedBooking.status !== "completed" || isBookingReadyForPayment(updatedBooking)) {
+    await ensureWorkflowForBooking(tx, updatedBooking);
+  }
+
+  return tx.bookingRequest.findUnique({ where: { id: booking.id }, include: bookingInclude });
+}
+
+function validateLinkedTripStatus(currentStatus, nextStatus, { vehicleId, driverId }) {
+  if (currentStatus === nextStatus) return;
+
+  if (nextStatus === "canceled" && Object.hasOwn(TRIP_NEXT_STATUS, currentStatus)) return;
+
+  if (currentStatus ? TRIP_NEXT_STATUS[currentStatus] !== nextStatus : nextStatus !== "draft") {
+    throw workflowConflict("Hãy xử lý chuyến lần lượt: tạo bản nháp, xác nhận, bắt đầu rồi hoàn tất.");
+  }
+
+  if (["confirmed", "in_progress", "completed"].includes(nextStatus) && (!vehicleId || !driverId)) {
+    throw workflowConflict("Hãy phân công đủ xe và tài xế trước khi xác nhận chuyến.");
+  }
 }
 
 function mapTripStatusToBookingStatus(tripStatus, hasAssignments) {
@@ -531,14 +675,22 @@ async function syncBookingsForTrip(tx, {
   }
 
   const currentBookings = await tx.bookingRequest.findMany({
-    where: {
-      id: {
-        in: bookingIds
-      }
-    }
+    where: { id: { in: bookingIds } },
+    orderBy: { id: "asc" }
   });
 
+  if (currentBookings.length !== new Set(bookingIds).size) {
+    throw workflowConflict("Có đơn đặt xe không còn tồn tại. Hãy tải lại danh sách.");
+  }
+
   for (const booking of currentBookings) {
+    if (booking.tripId && booking.tripId !== tripId) {
+      throw workflowConflict("Đơn đặt xe đã thuộc một chuyến khác. Hãy tải lại danh sách.");
+    }
+    if (!booking.tripId && !isBookingInScheduleStep(booking.status)) {
+      throw workflowConflict("Hãy xác nhận đơn trước khi đưa vào chuyến đi.");
+    }
+
     const hasAssignments = Boolean(vehicleId || driverId || booking.assignedVehicleId || booking.assignedDriverId);
     const nextStatus = mapTripStatusToBookingStatus(tripStatus, hasAssignments) ?? booking.status;
     const statusPatch =
@@ -549,16 +701,21 @@ async function syncBookingsForTrip(tx, {
           })
         : {};
 
-    await tx.bookingRequest.update({
-      where: { id: booking.id },
-      data: {
-        tripId,
-        assignedVehicleId: vehicleId ?? booking.assignedVehicleId ?? null,
-        assignedDriverId: driverId ?? booking.assignedDriverId ?? null,
-        handledByAdminId: changedByAdminId ?? null,
-        ...statusPatch
-      }
+    const bookingData = {
+      tripId,
+      assignedVehicleId: vehicleId ?? booking.assignedVehicleId ?? null,
+      assignedDriverId: driverId ?? booking.assignedDriverId ?? null,
+      handledByAdminId: changedByAdminId ?? null,
+      ...statusPatch
+    };
+    const { count } = await tx.bookingRequest.updateMany({
+      where: { id: booking.id, tripId: booking.tripId, status: booking.status },
+      data: bookingData
     });
+
+    if (!count) {
+      throw workflowConflict("Đơn đặt xe vừa thay đổi. Hãy tải lại danh sách.");
+    }
 
     if (nextStatus !== booking.status) {
       await tx.bookingStatusHistory.create({
@@ -571,6 +728,8 @@ async function syncBookingsForTrip(tx, {
         }
       });
     }
+
+    await ensureWorkflowForBooking(tx, { ...booking, ...bookingData }, { preserveScheduleDetails: true });
   }
 }
 
@@ -964,13 +1123,7 @@ router.get("/dashboard", requireAdminPermission("dashboard.view"), async (reques
         isActive: true
       }
     }),
-    prisma.bookingRequest.count({
-      where: {
-        status: {
-          in: ["new", "called_back", "confirmed"]
-        }
-      }
-    }),
+    prisma.bookingRequest.count({ where: bookingQueueWhere }),
     prisma.trip.count()
   ]);
 
@@ -992,6 +1145,39 @@ router.get("/booking-requests", requireAdminPermission("bookings.manage"), async
 
   return response.json(bookings);
 });
+
+router.post("/booking-requests", requireAdminPermission("bookings.manage"), asyncHandler(async (request, response) => {
+  const parsed = manualBookingSchema.safeParse(request.body);
+
+  if (!parsed.success) {
+    return response.status(400).json({
+      message: "Vui lòng kiểm tra lại thông tin đơn đặt xe.",
+      errors: parsed.error.flatten()
+    });
+  }
+
+  const booking = await prisma.$transaction(async (tx) => {
+    const created = await createCustomerBooking(tx, {
+      ...parsed.data,
+      status: "new",
+      handledByAdminId: request.admin?.sub ?? null
+    }, bookingInclude);
+
+    await createAdminActivityLog(tx, {
+      adminId: request.admin?.sub,
+      action: "create",
+      entityType: "booking",
+      entityId: created.id,
+      entityLabel: created.customerName,
+      description: "Tạo đơn đặt xe tại trang quản trị"
+    });
+
+    return created;
+  });
+
+  publishBookingEvent("booking.created", booking);
+  return response.status(201).json(booking);
+}));
 
 router.get("/booking-requests/dashboard-highlights", requireAdminPermission("bookings.manage"), async (request, response) => {
   const dateStart = new Date(String(request.query.dateStart ?? ""));
@@ -1029,21 +1215,17 @@ router.get("/booking-requests/dashboard-highlights", requireAdminPermission("boo
 router.get("/booking-requests/page", requireAdminPermission("bookings.manage"), async (request, response) => {
   const page = Math.max(1, Number.parseInt(request.query.page, 10) || 1);
   const pageSize = Math.min(50, Math.max(10, Number.parseInt(request.query.pageSize, 10) || 10));
-  const status = typeof request.query.status === "string" ? request.query.status : "all";
+  const status = typeof request.query.status === "string" ? request.query.status : "queue";
   const assignment = typeof request.query.assignment === "string" ? request.query.assignment : "all";
   const search = typeof request.query.search === "string" ? request.query.search.trim().slice(0, 120) : "";
   const dateStart = typeof request.query.dateStart === "string" ? new Date(request.query.dateStart) : null;
   const dateEnd = typeof request.query.dateEnd === "string" ? new Date(request.query.dateEnd) : null;
   const where = {
     AND: [
-      { status: { notIn: ["confirmed", "assigned", "scheduled", "completed", "canceled", "cancelled"] } },
-      { scheduleNotes: { none: {} } },
-      { tripPayments: { none: {} } },
-      ...(status === "called_back"
-        ? [{ status: { in: ["called_back", "contacted"] } }]
-        : status !== "all"
-          ? [{ status }]
-          : []),
+      ...(status === "queue" ? [bookingQueueWhere] : []),
+      ...(status === "called_back" ? [{ status: { in: ["called_back", "contacted"] } }] : []),
+      ...(status === "canceled" ? [{ status: { in: ["canceled", "cancelled"] } }] : []),
+      ...(!["queue", "all", "called_back", "canceled"].includes(status) ? [{ status }] : []),
       ...(assignment === "unassigned" ? [{ assignedVehicleId: null, assignedDriverId: null }] : []),
       ...(assignment === "partial" ? [{ OR: [
         { AND: [{ assignedVehicleId: { not: null } }, { assignedDriverId: null }] },
@@ -1065,13 +1247,6 @@ router.get("/booking-requests/page", requireAdminPermission("bookings.manage"), 
     ]
   };
   const sortOrder = request.query.sort === "oldest" ? "asc" : "desc";
-  const pendingWhere = {
-    OR: [
-      { assignedVehicleId: null },
-      { assignedDriverId: null },
-      { status: { in: ["new", "contacted", "called_back", "confirmed"] } }
-    ]
-  };
   const [items, total, allTotal, assignedCount, pendingCount] = await Promise.all([
     prisma.bookingRequest.findMany({
       where,
@@ -1083,7 +1258,7 @@ router.get("/booking-requests/page", requireAdminPermission("bookings.manage"), 
     prisma.bookingRequest.count({ where }),
     prisma.bookingRequest.count(),
     prisma.bookingRequest.count({ where: { assignedVehicleId: { not: null }, assignedDriverId: { not: null } } }),
-    prisma.bookingRequest.count({ where: pendingWhere })
+    prisma.bookingRequest.count({ where: bookingQueueWhere })
   ]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const effectivePage = Math.min(page, totalPages);
@@ -1352,7 +1527,7 @@ router.get("/schedule-notes", requireAdminPermission("schedule_notes.manage"), a
   return response.json(notes);
 });
 
-router.post("/schedule-notes", requireAdminPermission("schedule_notes.manage"), async (request, response) => {
+router.post("/schedule-notes", requireAdminPermission("schedule_notes.manage"), asyncHandler(async (request, response) => {
   const parsed = scheduleNoteSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -1385,9 +1560,9 @@ router.post("/schedule-notes", requireAdminPermission("schedule_notes.manage"), 
   });
 
   return response.status(201).json(note);
-});
+}));
 
-router.patch("/schedule-notes/:id", requireAdminPermission("schedule_notes.manage"), async (request, response) => {
+router.patch("/schedule-notes/:id", requireAdminPermission("schedule_notes.manage"), asyncHandler(async (request, response) => {
   const parsed = scheduleNoteSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -1398,6 +1573,9 @@ router.patch("/schedule-notes/:id", requireAdminPermission("schedule_notes.manag
   }
 
   const note = await prisma.$transaction(async (tx) => {
+    const previousNote = await tx.scheduleNote.findUnique({ where: { id: request.params.id } });
+    if (!previousNote) return null;
+
     const updatedNote = await tx.scheduleNote.update({
       where: { id: request.params.id },
       data: {
@@ -1415,13 +1593,15 @@ router.patch("/schedule-notes/:id", requireAdminPermission("schedule_notes.manag
       include: scheduleNoteInclude
     });
 
-    await ensureWorkflowForScheduleNote(tx, updatedNote);
+    await ensureWorkflowForScheduleNote(tx, updatedNote, previousNote);
 
     return updatedNote;
   });
 
+  if (!note) return response.status(404).json({ message: "Lịch xe không tồn tại." });
+
   return response.json(note);
-});
+}));
 
 router.delete("/schedule-notes/:id", requireAdminPermission("schedule_notes.manage"), async (request, response) => {
   await prisma.scheduleNote.update({
@@ -1464,7 +1644,7 @@ router.get("/vehicle-trip-payments", requireAdminPermission("payments.manage"), 
   return response.json(payments);
 });
 
-router.post("/vehicle-trip-payments", requireAdminPermission("payments.manage"), async (request, response) => {
+router.post("/vehicle-trip-payments", requireAdminPermission("payments.manage"), asyncHandler(async (request, response) => {
   const parsed = vehicleTripPaymentSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -1474,32 +1654,22 @@ router.post("/vehicle-trip-payments", requireAdminPermission("payments.manage"),
     });
   }
 
-  const payment = await prisma.vehicleTripPayment.create({
-    data: {
-      vehicleId: parsed.data.vehicleId,
-      scheduleNoteId: parsed.data.scheduleNoteId || null,
-      bookingRequestId: parsed.data.bookingRequestId || null,
-      title: parsed.data.title?.trim() || "Tiền xe",
-      customerName: parsed.data.customerName ?? null,
-      phoneNumber: parsed.data.phoneNumber ?? null,
-      tripDate: parsed.data.tripDate ?? null,
-      pickupLocation: parsed.data.pickupLocation ?? null,
-      dropoffLocation: parsed.data.dropoffLocation ?? null,
-      amount: parsed.data.amount ?? null,
-      paymentStatus: parsed.data.paymentStatus ?? "unpaid",
-      collectedAt:
-        (parsed.data.paymentStatus ?? "unpaid") === "paid"
-          ? parsed.data.collectedAt ?? new Date()
-          : parsed.data.collectedAt ?? null,
-      note: parsed.data.note ?? null
-    },
-    include: vehicleTripPaymentInclude
+  const payment = await prisma.$transaction(async (tx) => {
+    const data = buildTripPaymentInput(parsed.data);
+    data.bookingRequestId = await validatePaymentOrder(tx, data);
+
+    try {
+      return await tx.vehicleTripPayment.create({ data, include: vehicleTripPaymentInclude });
+    } catch (error) {
+      if (error.code !== "P2002") throw error;
+      throw workflowConflict("Đơn hoặc lịch xe đã có phiếu thu. Hãy mở phiếu hiện có để cập nhật.");
+    }
   });
 
   return response.status(201).json(payment);
-});
+}));
 
-router.patch("/vehicle-trip-payments/:id", requireAdminPermission("payments.manage"), async (request, response) => {
+router.patch("/vehicle-trip-payments/:id", requireAdminPermission("payments.manage"), asyncHandler(async (request, response) => {
   const parsed = vehicleTripPaymentSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -1509,31 +1679,32 @@ router.patch("/vehicle-trip-payments/:id", requireAdminPermission("payments.mana
     });
   }
 
-  const payment = await prisma.vehicleTripPayment.update({
-    where: { id: request.params.id },
-    data: {
-      vehicleId: parsed.data.vehicleId,
-      scheduleNoteId: parsed.data.scheduleNoteId || null,
-      bookingRequestId: parsed.data.bookingRequestId || null,
-      title: parsed.data.title?.trim() || "Tiền xe",
-      customerName: parsed.data.customerName ?? null,
-      phoneNumber: parsed.data.phoneNumber ?? null,
-      tripDate: parsed.data.tripDate ?? null,
-      pickupLocation: parsed.data.pickupLocation ?? null,
-      dropoffLocation: parsed.data.dropoffLocation ?? null,
-      amount: parsed.data.amount ?? null,
-      paymentStatus: parsed.data.paymentStatus ?? "unpaid",
-      collectedAt:
-        (parsed.data.paymentStatus ?? "unpaid") === "paid"
-          ? parsed.data.collectedAt ?? new Date()
-          : parsed.data.collectedAt ?? null,
-      note: parsed.data.note ?? null
-    },
-    include: vehicleTripPaymentInclude
+  const payment = await prisma.$transaction(async (tx) => {
+    const previous = await tx.vehicleTripPayment.findUnique({ where: { id: request.params.id } });
+    if (!previous) return null;
+
+    const data = buildTripPaymentInput(parsed.data);
+    if (previous.bookingRequestId !== data.bookingRequestId || previous.scheduleNoteId !== data.scheduleNoteId ||
+        (previous.paymentStatus !== "paid" && data.paymentStatus === "paid")) {
+      data.bookingRequestId = await validatePaymentOrder(tx, data);
+    }
+
+    try {
+      return await tx.vehicleTripPayment.update({
+        where: { id: previous.id },
+        data,
+        include: vehicleTripPaymentInclude
+      });
+    } catch (error) {
+      if (error.code !== "P2002") throw error;
+      throw workflowConflict("Đơn hoặc lịch xe đã có phiếu thu. Hãy mở phiếu hiện có để cập nhật.");
+    }
   });
 
+  if (!payment) return response.status(404).json({ message: "Phiếu thu không tồn tại." });
+
   return response.json(payment);
-});
+}));
 
 router.delete("/vehicle-trip-payments/:id", requireAdminPermission("payments.manage"), async (request, response) => {
   await prisma.vehicleTripPayment.update({
@@ -2164,12 +2335,15 @@ router.get("/trips/page", requireAdminPermission("trips.manage"), async (request
   const page = Math.max(1, Number.parseInt(request.query.page, 10) || 1);
   const pageSize = Math.min(50, Math.max(10, Number.parseInt(request.query.pageSize, 10) || 10));
   const status = typeof request.query.status === "string" ? request.query.status : "all";
+  const id = typeof request.query.id === "string" ? request.query.id.trim() : "";
   const search = typeof request.query.search === "string" ? request.query.search.trim().slice(0, 120) : "";
   const dateStart = typeof request.query.dateStart === "string" ? new Date(request.query.dateStart) : null;
   const dateEnd = typeof request.query.dateEnd === "string" ? new Date(request.query.dateEnd) : null;
   const where = {
     AND: [
-      ...(status !== "all" ? [{ status }] : []),
+      ...(id ? [{ id }] : []),
+      ...(status === "queue" ? [{ status: { in: Object.keys(TRIP_NEXT_STATUS) } }] : []),
+      ...(!["all", "queue"].includes(status) ? [{ status }] : []),
       ...(dateStart && !Number.isNaN(dateStart.getTime()) ? [{ tripDate: { gte: dateStart } }] : []),
       ...(dateEnd && !Number.isNaN(dateEnd.getTime()) ? [{ tripDate: { lt: dateEnd } }] : []),
       ...(search ? [{ OR: [
@@ -2211,7 +2385,7 @@ router.get("/trips/page", requireAdminPermission("trips.manage"), async (request
   });
 });
 
-router.post("/trips", requireAdminPermission("trips.manage"), async (request, response) => {
+router.post("/trips", requireAdminPermission("trips.manage"), asyncHandler(async (request, response) => {
   const parsed = tripSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -2219,6 +2393,11 @@ router.post("/trips", requireAdminPermission("trips.manage"), async (request, re
       message: "Invalid trip payload",
       errors: parsed.error.flatten()
     });
+  }
+
+  const tripStatus = parsed.data.status ?? "draft";
+  if (parsed.data.bookingIds?.length) {
+    validateLinkedTripStatus(null, tripStatus, parsed.data);
   }
 
   const trip = await prisma.$transaction(async (tx) => {
@@ -2230,7 +2409,7 @@ router.post("/trips", requireAdminPermission("trips.manage"), async (request, re
         dropoffLocation: parsed.data.dropoffLocation ?? null,
         vehicleId: parsed.data.vehicleId ?? null,
         driverId: parsed.data.driverId ?? null,
-        status: parsed.data.status ?? "draft",
+        status: tripStatus,
         note: parsed.data.note ?? null
       }
     });
@@ -2241,7 +2420,7 @@ router.post("/trips", requireAdminPermission("trips.manage"), async (request, re
         tripId: createdTrip.id,
         vehicleId: parsed.data.vehicleId ?? null,
         driverId: parsed.data.driverId ?? null,
-        tripStatus: parsed.data.status ?? "draft",
+        tripStatus,
         note: parsed.data.note ?? null,
         changedByAdminId: request.admin?.sub ?? null
       });
@@ -2269,9 +2448,9 @@ router.post("/trips", requireAdminPermission("trips.manage"), async (request, re
   });
 
   return response.status(201).json(trip);
-});
+}));
 
-router.patch("/trips/:id", requireAdminPermission("trips.manage"), async (request, response) => {
+router.patch("/trips/:id", requireAdminPermission("trips.manage"), asyncHandler(async (request, response) => {
   const parsed = tripSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -2281,17 +2460,29 @@ router.patch("/trips/:id", requireAdminPermission("trips.manage"), async (reques
     });
   }
 
-  const currentTrip = await prisma.trip.findUnique({
-    where: { id: request.params.id }
-  });
-
-  if (!currentTrip) {
-    return response.status(404).json({ message: "Chuyến đi không tồn tại." });
-  }
-
   const trip = await prisma.$transaction(async (tx) => {
-    await tx.trip.update({
+    const currentTrip = await tx.trip.findUnique({
       where: { id: request.params.id },
+      include: { bookings: { select: { id: true } } }
+    });
+    if (!currentTrip) return null;
+
+    const currentBookingIds = currentTrip.bookings.map(({ id }) => id);
+    const selectedBookingIds = [...new Set(parsed.data.bookingIds ?? currentBookingIds)];
+    const tripStatus = parsed.data.status ?? currentTrip.status;
+
+    if (currentBookingIds.length || selectedBookingIds.length) {
+      validateLinkedTripStatus(currentTrip.status, tripStatus, parsed.data);
+
+      if (["in_progress", "completed", "canceled"].includes(currentTrip.status) &&
+          (currentBookingIds.length !== selectedBookingIds.length ||
+            currentBookingIds.some((id) => !selectedBookingIds.includes(id)))) {
+        throw workflowConflict("Danh sách đơn không thể thay đổi sau khi chuyến bắt đầu hoặc đã hủy.");
+      }
+    }
+
+    const { count } = await tx.trip.updateMany({
+      where: { id: currentTrip.id, status: currentTrip.status, updatedAt: currentTrip.updatedAt },
       data: {
         title: parsed.data.title.trim(),
         tripDate: parsed.data.tripDate ?? null,
@@ -2299,12 +2490,14 @@ router.patch("/trips/:id", requireAdminPermission("trips.manage"), async (reques
         dropoffLocation: parsed.data.dropoffLocation ?? null,
         vehicleId: parsed.data.vehicleId ?? null,
         driverId: parsed.data.driverId ?? null,
-        status: parsed.data.status ?? "draft",
+        status: tripStatus,
         note: parsed.data.note ?? null
       }
     });
 
-    const selectedBookingIds = parsed.data.bookingIds ?? [];
+    if (!count) {
+      throw workflowConflict("Chuyến đi vừa thay đổi. Hãy tải lại danh sách.");
+    }
 
     await tx.bookingRequest.updateMany({
       where: {
@@ -2324,7 +2517,7 @@ router.patch("/trips/:id", requireAdminPermission("trips.manage"), async (reques
         tripId: request.params.id,
         vehicleId: parsed.data.vehicleId ?? null,
         driverId: parsed.data.driverId ?? null,
-        tripStatus: parsed.data.status ?? "draft",
+        tripStatus,
         note: parsed.data.note ?? null,
         changedByAdminId: request.admin?.sub ?? null
       });
@@ -2343,16 +2536,20 @@ router.patch("/trips/:id", requireAdminPermission("trips.manage"), async (reques
       entityLabel: parsed.data.title.trim(),
       description: "Cập nhật chuyến đi",
       metadata: {
-        bookingCount: parsed.data.bookingIds?.length ?? 0,
-        status: parsed.data.status ?? "draft"
+        bookingCount: selectedBookingIds.length,
+        status: tripStatus
       }
     });
 
     return tripWithInclude;
   });
 
+  if (!trip) {
+    return response.status(404).json({ message: "Chuyến đi không tồn tại." });
+  }
+
   return response.json(trip);
-});
+}));
 
 router.delete("/trips/:id", requireAdminPermission("trips.manage"), async (request, response) => {
   await prisma.$transaction(async (tx) => {
@@ -2441,6 +2638,16 @@ const optionalNumberField = z.preprocess(
   (value) => (value === "" || value === null || value === undefined ? undefined : value),
   z.coerce.number().optional().nullable()
 );
+
+const manualBookingSchema = z.object({
+  customerName: z.string().trim().min(2).max(100),
+  phoneNumber: z.string().trim().min(8).max(20),
+  pickupLocation: z.string().trim().min(2).max(200),
+  dropoffLocation: z.string().trim().min(2).max(200),
+  tripDate: optionalDateField,
+  passengerCount: optionalIntField.refine((value) => value == null || (value > 0 && value <= 200)),
+  note: z.string().trim().max(2000).optional().nullable()
+});
 
 const optionalStringField = z.preprocess(
   (value) => (value === "" || value === null || value === undefined ? undefined : value),
@@ -3011,7 +3218,7 @@ router.delete("/site-settings/:id", requireAdminPermission("settings.manage"), a
   return response.status(204).send();
 });
 
-router.patch("/booking-requests/:id/status", requireAdminPermission("bookings.manage"), async (request, response) => {
+router.patch("/booking-requests/:id/status", requireAdminPermission("bookings.manage"), asyncHandler(async (request, response) => {
   const parsed = bookingStatusSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -3022,21 +3229,19 @@ router.patch("/booking-requests/:id/status", requireAdminPermission("bookings.ma
   }
 
   const currentBooking = await prisma.bookingRequest.findUnique({
-    where: { id: request.params.id }
+    where: { id: request.params.id },
+    include: { trip: { select: { status: true } } }
   });
 
   if (!currentBooking) {
     return response.status(404).json({ message: "Booking không tồn tại." });
   }
+  validateBookingStatusChange(currentBooking, parsed.data.status);
 
   const booking = await prisma.$transaction(async (tx) => {
-    const updatedBooking = await tx.bookingRequest.update({
-      where: { id: request.params.id },
-      data: {
-        ...buildBookingStatusPatch(currentBooking, parsed.data.status, parsed.data),
-        handledByAdminId: request.admin?.sub ?? null
-      },
-      include: bookingInclude
+    const updatedBooking = await updateBookingAtCurrentStep(tx, currentBooking, {
+      ...buildBookingStatusPatch(currentBooking, parsed.data.status, parsed.data),
+      handledByAdminId: request.admin?.sub ?? null
     });
 
     if (currentBooking.status !== parsed.data.status) {
@@ -3065,17 +3270,15 @@ router.patch("/booking-requests/:id/status", requireAdminPermission("bookings.ma
       }
     });
 
-    await ensureWorkflowForBooking(tx, updatedBooking);
-
     return updatedBooking;
   });
 
   publishBookingEvent("booking.updated", booking);
 
   return response.json(booking);
-});
+}));
 
-router.patch("/booking-requests/:id", requireAdminPermission("bookings.manage"), async (request, response) => {
+router.patch("/booking-requests/:id", requireAdminPermission("bookings.manage"), asyncHandler(async (request, response) => {
   const parsed = bookingUpdateSchema.safeParse(request.body);
 
   if (!parsed.success) {
@@ -3086,31 +3289,29 @@ router.patch("/booking-requests/:id", requireAdminPermission("bookings.manage"),
   }
 
   const currentBooking = await prisma.bookingRequest.findUnique({
-    where: { id: request.params.id }
+    where: { id: request.params.id },
+    include: { trip: { select: { status: true } } }
   });
 
   if (!currentBooking) {
     return response.status(404).json({ message: "Booking không tồn tại." });
   }
+  validateBookingStatusChange(currentBooking, parsed.data.status);
 
   const booking = await prisma.$transaction(async (tx) => {
-    const updatedBooking = await tx.bookingRequest.update({
-      where: { id: request.params.id },
-      data: {
-        customerName: parsed.data.customerName.trim(),
-        phoneNumber: parsed.data.phoneNumber.trim(),
-        pickupLocation: parsed.data.pickupLocation.trim(),
-        dropoffLocation: parsed.data.dropoffLocation.trim(),
-        tripDate: parsed.data.tripDate ?? null,
-        note: parsed.data.note ?? null,
-        internalNote: parsed.data.internalNote ?? null,
-        cancelReason: parsed.data.cancelReason ?? null,
-        assignedVehicleId: parsed.data.assignedVehicleId ?? null,
-        assignedDriverId: parsed.data.assignedDriverId ?? null,
-        handledByAdminId: request.admin?.sub ?? null,
-        ...buildBookingStatusPatch(currentBooking, parsed.data.status, parsed.data)
-      },
-      include: bookingInclude
+    const updatedBooking = await updateBookingAtCurrentStep(tx, currentBooking, {
+      customerName: parsed.data.customerName.trim(),
+      phoneNumber: parsed.data.phoneNumber.trim(),
+      pickupLocation: parsed.data.pickupLocation.trim(),
+      dropoffLocation: parsed.data.dropoffLocation.trim(),
+      tripDate: parsed.data.tripDate ?? null,
+      note: parsed.data.note ?? null,
+      internalNote: parsed.data.internalNote ?? null,
+      cancelReason: parsed.data.cancelReason ?? null,
+      assignedVehicleId: parsed.data.assignedVehicleId ?? null,
+      assignedDriverId: parsed.data.assignedDriverId ?? null,
+      handledByAdminId: request.admin?.sub ?? null,
+      ...buildBookingStatusPatch(currentBooking, parsed.data.status, parsed.data)
     });
 
     if (currentBooking.status !== parsed.data.status) {
@@ -3140,15 +3341,13 @@ router.patch("/booking-requests/:id", requireAdminPermission("bookings.manage"),
       }
     });
 
-    await ensureWorkflowForBooking(tx, updatedBooking);
-
     return updatedBooking;
   });
 
   publishBookingEvent("booking.updated", booking);
 
   return response.json(booking);
-});
+}));
 
 export default router;
 

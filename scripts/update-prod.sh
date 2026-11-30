@@ -20,14 +20,14 @@ bash "$APP_DIR/scripts/backup-prod.sh"
 echo "[3/7] Building and starting production containers..."
 "${COMPOSE[@]}" up -d --build
 
-echo "[4/7] Waiting for backend health..."
+echo "[4/7] Waiting for backend and PostgreSQL readiness..."
 for attempt in $(seq 1 30); do
-  if curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null; then
+  if curl -fsS --max-time 5 http://127.0.0.1:8080/ready >/dev/null; then
     break
   fi
 
   if [ "$attempt" -eq 30 ]; then
-    echo "Backend did not become healthy in time."
+    echo "Backend or PostgreSQL did not become ready in time."
     exit 1
   fi
 
@@ -39,7 +39,7 @@ echo "[5/7] Verifying packaged images..."
 
 echo "[6/7] Checking local services..."
 "${COMPOSE[@]}" ps
-curl -fsS --max-time 5 http://127.0.0.1:8080/health
+curl -fsS --max-time 5 http://127.0.0.1:8080/ready
 curl -fsSI --max-time 5 http://127.0.0.1:5173/ >/dev/null
 curl -fsSI --max-time 5 http://127.0.0.1:5174/admin/ >/dev/null
 

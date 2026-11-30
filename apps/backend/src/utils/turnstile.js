@@ -1,6 +1,16 @@
 import { env } from "../config/env.js";
 
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const TURNSTILE_VERIFY_TIMEOUT_MS = 8000;
+const TURNSTILE_SERVICE_ERRORS = ["internal-error", "missing-input-secret", "invalid-input-secret"];
+
+function verificationUnavailable() {
+  return {
+    ok: false,
+    statusCode: 503,
+    message: "Không thể xác minh chống bot lúc này. Vui lòng thử lại sau ít phút."
+  };
+}
 
 export async function verifyTurnstileToken({ token, remoteIp }) {
   if (!env.turnstileEnabled) {
@@ -24,48 +34,40 @@ export async function verifyTurnstileToken({ token, remoteIp }) {
     requestBody.set("remoteip", remoteIp);
   }
 
-  let verificationResponse;
+  let verificationData;
 
   try {
-    verificationResponse = await fetch(TURNSTILE_VERIFY_URL, {
+    const verificationResponse = await fetch(TURNSTILE_VERIFY_URL, {
       method: "POST",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/x-www-form-urlencoded"
       },
-      body: requestBody.toString()
+      body: requestBody.toString(),
+      signal: globalThis.AbortSignal.timeout(TURNSTILE_VERIFY_TIMEOUT_MS)
     });
-  } catch {
-    return {
-      ok: false,
-      statusCode: 503,
-      message: "Không thể xác minh chống bot lúc này. Vui lòng thử lại sau ít phút."
-    };
-  }
 
-  let verificationData = null;
+    if (!verificationResponse.ok) {
+      await verificationResponse.body?.cancel();
+      return verificationUnavailable();
+    }
 
-  try {
     verificationData = await verificationResponse.json();
   } catch {
-    verificationData = null;
+    return verificationUnavailable();
   }
 
-  if (!verificationResponse.ok) {
-    return {
-      ok: false,
-      statusCode: 503,
-      message: "Không thể xác minh chống bot lúc này. Vui lòng thử lại sau ít phút."
-    };
-  }
-
-  if (verificationData?.success) {
+  if (verificationData?.success === true) {
     return { ok: true };
   }
 
   const errorCodes = Array.isArray(verificationData?.["error-codes"])
     ? verificationData["error-codes"]
     : [];
+
+  if (verificationData?.success !== false || errorCodes.some((code) => TURNSTILE_SERVICE_ERRORS.includes(code))) {
+    return verificationUnavailable();
+  }
 
   if (errorCodes.includes("timeout-or-duplicate")) {
     return {

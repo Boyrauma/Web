@@ -1,11 +1,9 @@
-﻿import { useMemo, useState } from "react";
-
-import { useEffect } from "react";
+﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
 import AdminPagination, { PAGE_SIZE, getPageSlice } from "./AdminPagination";
 
 const paymentStatusOptions = [
   { value: "unpaid", label: "Chưa thu" },
-  { value: "paid", label: "Thu tiền" }
+  { value: "paid", label: "Đã thu" }
 ];
 
 const scheduleLifecycleOptions = [
@@ -89,13 +87,29 @@ function getScheduleStatusClass(status) {
 }
 
 function getSourceBadge(item) {
-  const isBookingLinked = Boolean(
-    item.payment?.bookingRequestId ?? item.scheduleNote?.bookingRequestId ?? item.booking?.id
-  );
+  if (getLinkedBookingId(item)) {
+    return { label: "Đơn đặt xe", className: "bg-sky-100 text-sky-700" };
+  }
 
-  return isBookingLinked
-    ? { label: "BK", className: "bg-sky-100 text-sky-700" }
-    : { label: "TT", className: "bg-violet-100 text-violet-700" };
+  return {
+    label: item.scheduleNote || item.payment?.scheduleNoteId ? "Lịch xe" : "Phát sinh",
+    className: "bg-violet-100 text-violet-700"
+  };
+}
+
+function getLinkedBookingId(item) {
+  return item.payment?.bookingRequestId ??
+    item.payment?.scheduleNote?.bookingRequestId ??
+    item.scheduleNote?.bookingRequestId ??
+    item.booking?.id;
+}
+
+function hasPaymentDraft(form) {
+  return Boolean(
+    form.title || form.customerName || form.phoneNumber || form.tripDate ||
+    form.pickupLocation || form.dropoffLocation || form.note ||
+    (form.amount != null && form.amount !== "") || form.paymentStatus === "paid"
+  );
 }
 
 function toDateTimeInputValue(value) {
@@ -449,7 +463,9 @@ export default function VehicleTripPaymentsTab({
   handleDeleteTripPayment,
   resetTripPaymentForm,
   handleDeleteBooking,
-  handleDeleteScheduleNote
+  handleDeleteScheduleNote,
+  focusedBookingIds,
+  onClearFocusedBookings
 }) {
   const defaultFilters = {
     vehicleFilterId: "all",
@@ -466,6 +482,12 @@ export default function VehicleTripPaymentsTab({
   const [inlineDraft, setInlineDraft] = useState(null);
   const [savingInlineId, setSavingInlineId] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
+  const [manualFormOpen, setManualFormOpen] = useState(() => hasPaymentDraft(tripPaymentForm));
+  const manualFormId = useId();
+  const manualFormHeading = useRef(null);
+  const manualFormToggle = useRef(null);
+  const hasFocusedBookings = Boolean(focusedBookingIds?.length);
+  const showManualForm = !hasFocusedBookings && (manualFormOpen || Boolean(editingTripPaymentId));
 
   const paymentItems = useMemo(
     () => buildPaymentItems(scheduleNotes, bookings, payments, linkedPayments),
@@ -473,8 +495,14 @@ export default function VehicleTripPaymentsTab({
   );
 
   const filteredItems = useMemo(
-    () =>
-      paymentItems.filter((item) => {
+    () => {
+      const focusedBookingIdSet = new Set(focusedBookingIds);
+
+      return paymentItems.filter((item) => {
+        if (focusedBookingIdSet.size && !focusedBookingIdSet.has(getLinkedBookingId(item))) {
+          return false;
+        }
+
         const vehicleId =
           item.payment?.vehicleId ??
           item.scheduleNote?.vehicleId ??
@@ -497,8 +525,9 @@ export default function VehicleTripPaymentsTab({
             : true;
 
         return matchVehicle && matchTime;
-      }),
-    [paymentItems, selectedDate, selectedMonth, vehicleFilterId]
+      });
+    },
+    [focusedBookingIds, paymentItems, selectedDate, selectedMonth, vehicleFilterId]
   );
   const visibleItems = useMemo(
     () =>
@@ -520,6 +549,23 @@ export default function VehicleTripPaymentsTab({
       setCurrentPage(totalPages);
     }
   }, [currentPage, totalPages]);
+
+  useEffect(() => {
+    setVehicleFilterId("all");
+    setDraftVehicleFilterId("all");
+    setSelectedDate("");
+    setSelectedMonth("");
+    setDraftSelectedDate("");
+    setDraftSelectedMonth("");
+    setInlineEditingId("");
+    setInlineDraft(null);
+    setCurrentPage(1);
+    if (focusedBookingIds?.length) setManualFormOpen(false);
+  }, [focusedBookingIds]);
+
+  useEffect(() => {
+    if (showManualForm) manualFormHeading.current?.focus();
+  }, [editingTripPaymentId, showManualForm]);
 
   function handleInlineFieldChange(event) {
     const { name, value } = event.target;
@@ -582,26 +628,29 @@ export default function VehicleTripPaymentsTab({
     setCurrentPage(1);
   }
 
-  return (
-    <section className="mt-8 grid gap-6 xl:grid-cols-[430px_minmax(0,1fr)]">
-      <form onSubmit={handleCreateTripPayment} className="admin-card rounded-[1.25rem] p-6">
-        <div className="flex items-center justify-between gap-4">
+  function closeManualForm() {
+    if (editingTripPaymentId) resetTripPaymentForm();
+    setManualFormOpen(false);
+    manualFormToggle.current?.focus();
+  }
+
+  const manualPaymentForm = showManualForm ? (
+      <form onSubmit={handleCreateTripPayment} className="admin-card rounded-[1.25rem] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="admin-title text-2xl font-extrabold text-admin-ink">
-              {editingTripPaymentId ? "Sửa phiếu tiền xe" : "Phiếu tiền xe phát sinh"}
+            <h3 ref={manualFormHeading} tabIndex={-1} className="admin-title text-xl font-extrabold text-admin-ink">
+              {editingTripPaymentId ? "Sửa phiếu thu" : "Thêm khoản phát sinh"}
             </h3>
             <p className="mt-2 text-sm text-admin-steel">
-              Booking và lịch xe hoàn thành sẽ tự hiện ở danh sách bên phải. Form này chỉ dùng cho khoản phát sinh ngoài luồng.
+              Nhập khoản ngoài danh sách chuyến cần thu.
             </p>
           </div>
-          {editingTripPaymentId ? (
-            <button type="button" onClick={resetTripPaymentForm} className="admin-button-ghost">
-              Hủy sửa
-            </button>
-          ) : null}
+          <button type="button" onClick={closeManualForm} disabled={savingTripPayment} className="admin-button-ghost shrink-0">
+            {editingTripPaymentId ? "Hủy sửa" : "Thu gọn"}
+          </button>
         </div>
 
-        <div className="mt-6 grid gap-4">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="space-y-2">
             <span className="text-sm font-bold text-admin-ink">Xe</span>
             <select
@@ -624,13 +673,13 @@ export default function VehicleTripPaymentsTab({
             <input
               className="admin-field"
               name="title"
-              placeholder="Ví dụ: Tiền xe tuyến Thanh Hóa - Hà Nội"
+              placeholder="Ví dụ: Tiền xe đón khách tại sân bay"
               value={tripPaymentForm.title}
               onChange={handleTripPaymentFormChange}
             />
           </label>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
             <label className="space-y-2">
               <span className="text-sm font-bold text-admin-ink">Tên khách</span>
               <input
@@ -653,7 +702,7 @@ export default function VehicleTripPaymentsTab({
             </label>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
             <label className="space-y-2">
               <span className="text-sm font-bold text-admin-ink">Thời gian đi</span>
               <input
@@ -681,7 +730,7 @@ export default function VehicleTripPaymentsTab({
             </label>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
             <label className="space-y-2">
               <span className="text-sm font-bold text-admin-ink">Điểm đón</span>
               <input
@@ -716,7 +765,7 @@ export default function VehicleTripPaymentsTab({
             />
           </label>
 
-          <label className="space-y-2">
+          <label className="space-y-2 sm:col-span-2">
             <span className="text-sm font-bold text-admin-ink">Ghi chú</span>
             <textarea
               className="admin-field admin-textarea"
@@ -727,30 +776,52 @@ export default function VehicleTripPaymentsTab({
             />
           </label>
 
-          <button className="admin-button-primary justify-center" disabled={savingTripPayment}>
+          <button className="admin-button-primary justify-center sm:col-span-2 sm:justify-self-start" disabled={savingTripPayment}>
             {savingTripPayment
               ? "Đang lưu..."
               : editingTripPaymentId
-                ? "Cập nhật phiếu tiền xe"
+                ? "Cập nhật phiếu thu"
                 : "Lưu phiếu phát sinh"}
           </button>
         </div>
       </form>
+  ) : null;
 
-      <div className="admin-card rounded-[1.25rem] p-6">
+  return (
+    <section className="mt-4 space-y-4">
+      <div className="admin-card rounded-[1.25rem] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h3 className="admin-title text-2xl font-extrabold text-admin-ink">
-              Quản lý tiền xe chạy
+            <h3 className="admin-title text-xl font-extrabold text-admin-ink">
+              {hasFocusedBookings ? "Khoản cần thu của chuyến này" : "Khoản cần thu"}
             </h3>
             <p className="mt-2 text-sm text-admin-steel">
-              Chỉ hiển thị chuyến cần thu tiền. Khi đánh dấu đã thu, phiếu sẽ chuyển sang mục Dữ liệu.
+              Phiếu đã thu được chuyển vào Lưu trữ.
             </p>
           </div>
-          <span className="admin-pill bg-slate-100 text-slate-700">{visibleItems.length} mục</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="admin-pill bg-slate-100 text-slate-700">{visibleItems.length} khoản</span>
+            {hasFocusedBookings ? (
+              <button type="button" onClick={onClearFocusedBookings} className="admin-button-ghost">
+                Xem tất cả khoản cần thu
+              </button>
+            ) : (
+              <button
+                ref={manualFormToggle}
+                type="button"
+                onClick={showManualForm ? closeManualForm : () => setManualFormOpen(true)}
+                disabled={savingTripPayment}
+                aria-controls={manualFormId}
+                aria-expanded={showManualForm}
+                className="admin-button-ghost"
+              >
+                {showManualForm ? "Thu gọn biểu mẫu" : "Thêm khoản phát sinh"}
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="mt-6 rounded-[1rem] border border-slate-200 bg-slate-50/80 p-4">
+        <div className="mt-4 rounded-[1rem] border border-slate-200 bg-slate-50/80 p-3">
           <div className="grid gap-3 xl:grid-cols-[220px_minmax(0,1fr)_140px_140px] xl:items-end">
             <label className="space-y-2">
               <span className="text-sm font-bold text-admin-ink">Lọc xe</span>
@@ -769,9 +840,9 @@ export default function VehicleTripPaymentsTab({
               </select>
             </label>
 
-            <div className="space-y-2 min-w-0">
-              <span className="text-sm font-bold text-admin-ink">Ngày cụ thể hoặc theo tháng</span>
-              <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid min-w-0 gap-3 md:grid-cols-2">
+              <label className="min-w-0 space-y-2">
+                <span className="text-sm font-bold text-admin-ink">Ngày đi</span>
                 <input
                   className="admin-field"
                   type="date"
@@ -783,7 +854,10 @@ export default function VehicleTripPaymentsTab({
                     }
                   }}
                 />
+              </label>
 
+              <label className="min-w-0 space-y-2">
+                <span className="text-sm font-bold text-admin-ink">Tháng</span>
                 <input
                   className="admin-field"
                   type="month"
@@ -795,7 +869,7 @@ export default function VehicleTripPaymentsTab({
                     }
                   }}
                 />
-              </div>
+              </label>
             </div>
 
             <button
@@ -816,7 +890,7 @@ export default function VehicleTripPaymentsTab({
           </div>
         </div>
 
-        <div className="mt-6 space-y-4">
+        <div className="mt-4 space-y-3">
           {paginatedItems.map((item) => {
             const payment = item.payment;
             const note = item.scheduleNote;
@@ -866,7 +940,7 @@ export default function VehicleTripPaymentsTab({
             return (
               <div
                 key={item.id}
-                className="rounded-[1.25rem] border border-slate-200 bg-slate-50/70 p-5"
+                className="rounded-[1.25rem] border border-slate-200 bg-slate-50/70 p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
@@ -874,7 +948,7 @@ export default function VehicleTripPaymentsTab({
                       <span className={`admin-pill ${sourceBadge.className}`}>{sourceBadge.label}</span>
                       {isInlineEditing ? (
                         <input
-                          className="admin-field min-w-[18rem] flex-1"
+                          className="admin-field min-w-0 flex-1"
                           name="title"
                           value={inlineDraft.title}
                           onChange={handleInlineFieldChange}
@@ -889,7 +963,7 @@ export default function VehicleTripPaymentsTab({
                     </p>
                     {getBookingCreatedAt(item) ? (
                       <p className="mt-1 text-xs font-semibold text-slate-500">
-                        Tạo booking: {formatDateTime(getBookingCreatedAt(item))}
+                        Ngày đặt xe: {formatDateTime(getBookingCreatedAt(item))}
                       </p>
                     ) : null}
                   </div>
@@ -911,7 +985,7 @@ export default function VehicleTripPaymentsTab({
                   <>
                     <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4 xl:items-stretch">
                       <div className="flex h-full flex-col rounded-[1rem] bg-white px-4 py-3">
-                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                           Khách hàng
                         </p>
                         <div className="mt-3 space-y-3">
@@ -933,7 +1007,7 @@ export default function VehicleTripPaymentsTab({
                       </div>
 
                       <div className="flex h-full flex-col rounded-[1rem] bg-white px-4 py-3">
-                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                           Lộ trình
                         </p>
                         <div className="mt-3 space-y-3">
@@ -955,7 +1029,7 @@ export default function VehicleTripPaymentsTab({
                       </div>
 
                       <div className="flex h-full flex-col rounded-[1rem] bg-white px-4 py-3">
-                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                           Thu tiền
                         </p>
                         <div className="mt-3 space-y-3">
@@ -970,6 +1044,7 @@ export default function VehicleTripPaymentsTab({
                             className="admin-field"
                             type="number"
                             name="amount"
+                            aria-label="Số tiền"
                             value={inlineDraft.amount}
                             onChange={handleInlineFieldChange}
                             placeholder="Số tiền"
@@ -977,6 +1052,7 @@ export default function VehicleTripPaymentsTab({
                           <select
                             className="admin-select w-full"
                             name="paymentStatus"
+                            aria-label="Trạng thái thu"
                             value={inlineDraft.paymentStatus}
                             onChange={handleInlineFieldChange}
                           >
@@ -991,13 +1067,14 @@ export default function VehicleTripPaymentsTab({
 
                       {note ? (
                         <div className="flex h-full flex-col rounded-[1rem] bg-white px-4 py-3">
-                          <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                          <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                             Trạng thái chuyến
                           </p>
                           <div className="mt-3">
                             <select
                               className="admin-select w-full"
                               name="scheduleStatus"
+                              aria-label="Trạng thái chuyến"
                               value={inlineDraft.scheduleStatus}
                               onChange={handleInlineFieldChange}
                             >
@@ -1024,7 +1101,7 @@ export default function VehicleTripPaymentsTab({
                   <>
                     <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                       <div className="rounded-[1rem] bg-white px-4 py-3">
-                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                           Khách hàng
                         </p>
                         <p className="mt-2 text-sm font-semibold text-admin-ink">{customerName}</p>
@@ -1032,7 +1109,7 @@ export default function VehicleTripPaymentsTab({
                       </div>
 
                       <div className="rounded-[1rem] bg-white px-4 py-3">
-                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                           Lộ trình
                         </p>
                         <p className="mt-2 text-sm font-semibold text-admin-ink">{pickupLocation}</p>
@@ -1040,7 +1117,7 @@ export default function VehicleTripPaymentsTab({
                       </div>
 
                       <div className="rounded-[1rem] bg-white px-4 py-3">
-                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
+                        <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-600">
                           Tiền xe
                         </p>
                         <p className="mt-2 text-sm font-semibold text-admin-ink">
@@ -1077,7 +1154,7 @@ export default function VehicleTripPaymentsTab({
                           ? savingInlineId === payment.id
                             ? "Đang lưu..."
                             : "Lưu"
-                          : "Sửa"}
+                          : "Sửa phiếu thu"}
                       </button>
                       {isInlineEditing ? (
                         <button
@@ -1112,7 +1189,7 @@ export default function VehicleTripPaymentsTab({
                           ? savingInlineId === item.id
                             ? "Đang lưu..."
                             : "Lưu"
-                          : "Sửa / thu tiền"}
+                          : "Lập phiếu thu"}
                       </button>
                       {isInlineEditing ? (
                         <button
@@ -1150,7 +1227,7 @@ export default function VehicleTripPaymentsTab({
                           ? savingInlineId === item.id
                             ? "Đang lưu..."
                             : "Lưu"
-                          : "Sửa / thu tiền"}
+                          : "Lập phiếu thu"}
                       </button>
                       {isInlineEditing ? (
                         <button
@@ -1178,7 +1255,7 @@ export default function VehicleTripPaymentsTab({
 
           {filteredItems.length ? null : (
             <div className="rounded-[1.5rem] border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-admin-steel">
-              Chưa có mục tiền xe nào trong bộ lọc này.
+              Chưa có khoản cần thu trong danh sách này.
             </div>
           )}
         </div>
@@ -1187,8 +1264,11 @@ export default function VehicleTripPaymentsTab({
           currentPage={currentPage}
           onPageChange={setCurrentPage}
           totalItems={visibleItems.length}
-          itemLabel="phiếu tiền xe"
+          itemLabel="khoản cần thu"
         />
+      </div>
+      <div id={manualFormId} hidden={!showManualForm}>
+        {manualPaymentForm}
       </div>
     </section>
   );

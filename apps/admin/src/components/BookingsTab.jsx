@@ -18,6 +18,15 @@ const assignmentFilterOptions = [
   { value: "assigned", label: "Đã gán đủ" }
 ];
 
+const newOrderFields = [
+  { name: "customerName", label: "Họ và tên", minLength: 2, maxLength: 100 },
+  { name: "phoneNumber", label: "Số điện thoại", type: "tel", minLength: 8, maxLength: 20 },
+  { name: "tripDate", label: "Ngày và giờ đi", type: "datetime-local" },
+  { name: "passengerCount", label: "Số khách", type: "number", min: 1, max: 200 },
+  { name: "pickupLocation", label: "Điểm đón", minLength: 2, maxLength: 200 },
+  { name: "dropoffLocation", label: "Điểm trả", minLength: 2, maxLength: 200 }
+];
+
 function formatDateTime(value) {
   if (!value) return "Chưa có thời gian";
 
@@ -39,17 +48,6 @@ function toDateTimeInputValue(value) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
     .toISOString()
     .slice(0, 16);
-}
-
-function matchesAssignmentFilter(booking, filterValue) {
-  if (filterValue === "all") return true;
-  if (filterValue === "unassigned") return !booking.assignedVehicleId && !booking.assignedDriverId;
-  if (filterValue === "partial") {
-    return Boolean(booking.assignedVehicleId || booking.assignedDriverId) &&
-      !(booking.assignedVehicleId && booking.assignedDriverId);
-  }
-  if (filterValue === "assigned") return Boolean(booking.assignedVehicleId && booking.assignedDriverId);
-  return true;
 }
 
 function createInlineDraft(booking) {
@@ -98,6 +96,7 @@ export default function BookingsTab({
   onBookingQueryChange,
   handleBookingStatusFilterChange,
   fetchAllFilteredBookings,
+  handleCreateBooking,
   handleBookingStatusChange,
   handleInlineUpdateBooking,
   handleDeleteBooking
@@ -105,8 +104,8 @@ export default function BookingsTab({
   const [inlineEditingId, setInlineEditingId] = useState("");
   const [inlineDraft, setInlineDraft] = useState(null);
   const [savingInlineId, setSavingInlineId] = useState("");
-  const visibleBookings = bookings;
-  const paginatedBookings = bookings;
+  const [showCreateOrder, setShowCreateOrder] = useState(false);
+  const [creatingOrder, setCreatingOrder] = useState(false);
   const totalFilteredBookings = bookingPageData.total;
 
   function handleInlineFieldChange(event) {
@@ -114,9 +113,10 @@ export default function BookingsTab({
     setInlineDraft((current) => (current ? { ...current, [name]: value } : current));
   }
 
-  function startInlineEdit(booking) {
+  function startInlineEdit(booking, status) {
     setInlineEditingId(booking.id);
-    setInlineDraft(createInlineDraft(booking));
+    const draft = createInlineDraft(booking);
+    setInlineDraft(status ? { ...draft, status } : draft);
   }
 
   function cancelInlineEdit() {
@@ -129,10 +129,26 @@ export default function BookingsTab({
 
     setSavingInlineId(bookingId);
     try {
-      await handleInlineUpdateBooking(bookingId, inlineDraft);
-      cancelInlineEdit();
+      if (await handleInlineUpdateBooking(bookingId, inlineDraft)) cancelInlineEdit();
     } finally {
       setSavingInlineId("");
+    }
+  }
+
+  async function submitManualOrder(event) {
+    event.preventDefault();
+    if (creatingOrder) return;
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setCreatingOrder(true);
+    try {
+      const created = await handleCreateBooking({
+        ...fields,
+        tripDate: new Date(fields.tripDate).toISOString(),
+        passengerCount: Number(fields.passengerCount)
+      });
+      if (created) setShowCreateOrder(false);
+    } finally {
+      setCreatingOrder(false);
     }
   }
 
@@ -158,9 +174,9 @@ export default function BookingsTab({
         booking.phoneNumber,
         formatDateTime(booking.tripDate),
         getBookingStatusLabel(booking.status),
-        matchesAssignmentFilter(booking, "assigned")
+        booking.assignedVehicleId && booking.assignedDriverId
           ? "Da gan du"
-          : matchesAssignmentFilter(booking, "partial")
+          : booking.assignedVehicleId || booking.assignedDriverId
             ? "Thieu phan cong"
             : "Chua phan cong",
         booking.assignedVehicle?.name,
@@ -178,48 +194,51 @@ export default function BookingsTab({
 
   return (
     <section className="mt-8 space-y-6">
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <div className="admin-card rounded-[1.25rem] p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-admin-steel">
-            Tổng đơn đặt xe
-          </p>
-          <p className="admin-title mt-4 text-4xl font-extrabold text-admin-ink">{bookingPageData.allTotal}</p>
-        </div>
-        <div className="admin-card rounded-[1.25rem] p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-admin-steel">
-            Đang hiển thị
-          </p>
-          <p className="admin-title mt-4 text-4xl font-extrabold text-admin-ink">{totalFilteredBookings}</p>
-        </div>
-        <div className="admin-card rounded-[1.25rem] p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-admin-steel">
-            Đã gán đủ
-          </p>
-          <p className="admin-title mt-4 text-4xl font-extrabold text-admin-ink">{bookingPageData.assignedCount}</p>
-        </div>
-        <div className="admin-card rounded-[1.25rem] p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-admin-steel">
-            Cần xử lý
-          </p>
-          <p className="admin-title mt-4 text-4xl font-extrabold text-admin-ink">{bookingPageData.pendingCount}</p>
-        </div>
-      </div>
-
       <section className="admin-card rounded-[1.25rem] p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h3 className="admin-title text-2xl font-extrabold text-admin-ink">Quản lý đơn đặt xe</h3>
+            <h3 className="admin-title text-2xl font-extrabold text-admin-ink">Đơn cần xử lý</h3>
             <p className="mt-2 text-sm text-admin-steel">
-              Lọc theo trạng thái, ngày đi, phân công xe và tài xế ngay trong một màn hình.
+              Liên hệ khách, xác nhận đơn và gán xe để chuyển sang Lịch xe.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="admin-pill bg-slate-100 text-slate-700">{totalFilteredBookings} mục</span>
+            <button
+              type="button"
+              className="admin-button-primary"
+              aria-expanded={showCreateOrder}
+              onClick={() => setShowCreateOrder((current) => !current)}
+              disabled={creatingOrder}
+            >
+              {showCreateOrder ? "Đóng mẫu đơn" : "Tạo đơn"}
+            </button>
             <button type="button" className="admin-button-ghost" onClick={() => void handleExportCsv()} disabled={bookingPageLoading}>
               Xuất CSV
             </button>
           </div>
         </div>
+
+        {showCreateOrder ? (
+          <form onSubmit={submitManualOrder} className="mt-6 space-y-4 rounded-[1rem] border border-slate-200 bg-slate-50/80 p-4">
+            <h4 className="font-bold text-admin-ink">Tạo đơn thủ công</h4>
+            <div className="grid gap-4 md:grid-cols-2">
+              {newOrderFields.map(({ name, label, ...inputProps }) => (
+                <label key={name} className="space-y-2">
+                  <span className="text-sm font-bold text-admin-ink">{label}</span>
+                  <input className="admin-field" name={name} required {...inputProps} />
+                </label>
+              ))}
+            </div>
+            <label className="block space-y-2">
+              <span className="text-sm font-bold text-admin-ink">Ghi chú</span>
+              <textarea className="admin-field admin-textarea" name="note" maxLength={2000} />
+            </label>
+            <button type="submit" className="admin-button-primary" disabled={creatingOrder}>
+              {creatingOrder ? "Đang tạo…" : "Lưu đơn đặt xe"}
+            </button>
+          </form>
+        ) : null}
 
         <div className="mt-6 rounded-[1rem] border border-slate-200 bg-slate-50/80 p-4">
           <div className="grid gap-3 xl:grid-cols-[220px_minmax(0,1fr)_200px] xl:items-end">
@@ -230,7 +249,8 @@ export default function BookingsTab({
                 value={bookingStatusFilter}
                 onChange={(event) => handleBookingStatusFilterChange(event.target.value)}
               >
-                <option value="all">Tất cả trạng thái</option>
+                <option value="queue">Cần xử lý</option>
+                <option value="all">Tất cả đơn</option>
                 {BOOKING_STATUS_OPTIONS.map((status) => (
                   <option key={status.value} value={status.value}>
                     {status.label}
@@ -291,15 +311,12 @@ export default function BookingsTab({
               />
             </label>
 
-            {(bookingQuery.search || bookingStatusFilter !== "all" || bookingQuery.assignment !== "all" || bookingQuery.tripDate) ? (
+            {(bookingQuery.search || bookingStatusFilter !== "queue" || bookingQuery.assignment !== "all" || bookingQuery.tripDate) ? (
               <div className="flex flex-wrap gap-2 xl:justify-end">
                 <button
                   type="button"
                   className="admin-button-ghost"
-                  onClick={() => {
-                    handleBookingStatusFilterChange("all");
-                    onBookingQueryChange("reset");
-                  }}
+                  onClick={() => onBookingQueryChange("reset")}
                 >
                   Xóa bộ lọc
                 </button>
@@ -310,8 +327,12 @@ export default function BookingsTab({
 
         {bookingPageLoading ? <p className="mt-4 text-sm font-semibold text-slate-500">Đang tải đơn đặt xe…</p> : null}
         <div className="mt-6 space-y-4">
-          {paginatedBookings.map((booking) => {
+          {bookings.map((booking) => {
             const isInlineEditing = inlineEditingId === booking.id && inlineDraft;
+            const canPrepareSchedule = !booking.tripId && (
+              ["contacted", "called_back"].includes(booking.status) ||
+              (["confirmed", "assigned", "scheduled"].includes(booking.status) && !booking.scheduleNotes?.length)
+            );
 
             return (
               <div
@@ -342,8 +363,9 @@ export default function BookingsTab({
                           name="status"
                           value={inlineDraft.status}
                           onChange={handleInlineFieldChange}
+                          disabled={Boolean(booking.tripId) || booking.status === "completed"}
                         >
-                          {BOOKING_STATUS_OPTIONS.map((status) => (
+                          {BOOKING_STATUS_OPTIONS.filter((status) => status.value !== "completed" || booking.status === "completed").map((status) => (
                             <option key={status.value} value={status.value}>
                               {status.label}
                             </option>
@@ -575,7 +597,9 @@ export default function BookingsTab({
                     {isInlineEditing
                       ? savingInlineId === booking.id
                         ? "Đang lưu..."
-                        : "Lưu"
+                        : inlineDraft.status === "confirmed" && inlineDraft.assignedVehicleId && inlineDraft.tripDate && !booking.tripId
+                          ? "Lưu và sang Lịch xe"
+                          : "Lưu"
                       : "Sửa"}
                   </button>
                   {isInlineEditing ? (
@@ -588,14 +612,23 @@ export default function BookingsTab({
                       Hủy
                     </button>
                   ) : null}
-                  {!isInlineEditing && (booking.status === "new" || booking.status === "contacted" || booking.status === "called_back") ? (
+                  {!isInlineEditing && booking.status === "new" ? (
                     <button
                       type="button"
-                      onClick={() => handleBookingStatusChange(booking.id, booking.status === "new" ? "called_back" : "confirmed")}
+                      onClick={() => handleBookingStatusChange(booking.id, "called_back")}
                       className="admin-button-primary"
                       disabled={savingInlineId === booking.id}
                     >
-                      {booking.status === "new" ? "Đánh dấu đã liên hệ" : "Xác nhận đơn"}
+                      Đánh dấu đã liên hệ
+                    </button>
+                  ) : null}
+                  {!isInlineEditing && canPrepareSchedule ? (
+                    <button
+                      type="button"
+                      onClick={() => startInlineEdit(booking, "confirmed")}
+                      className="admin-button-primary"
+                    >
+                      {["contacted", "called_back"].includes(booking.status) ? "Xác nhận và gán xe" : "Hoàn thiện lịch xe"}
                     </button>
                   ) : null}
                   <button
@@ -611,9 +644,11 @@ export default function BookingsTab({
             );
           })}
 
-          {!visibleBookings.length && !bookingPageLoading ? (
+          {!bookings.length && !bookingPageLoading ? (
             <div className="rounded-[1.5rem] border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-admin-steel">
-              Không có đơn đặt xe nào khớp với bộ lọc hiện tại.
+              {bookingStatusFilter === "queue" && !bookingQuery.search && !bookingQuery.tripDate && bookingQuery.assignment === "all"
+                ? "Hiện chưa có đơn cần xử lý."
+                : "Không có đơn đặt xe nào khớp với bộ lọc hiện tại."}
             </div>
           ) : null}
         </div>

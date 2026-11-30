@@ -9,6 +9,7 @@ import {
   clearToken,
   connectBookingStream,
   createAdminUser,
+  createBooking,
   createCustomer,
   createReminder,
   createScheduleNote,
@@ -310,6 +311,9 @@ const tripPaymentFormInitial = {
   note: ""
 };
 const SESSION_TOKEN = "__session__";
+const DEFAULT_BOOKING_FILTER = "queue";
+const initialBookingQuery = { search: "", sort: "newest", assignment: "all", tripDate: "", page: 1 };
+const initialTripQuery = { search: "", status: "queue", tripDate: "", page: 1 };
 const BOOKING_SCHEDULE_STEP_STATUSES = new Set(["confirmed", "assigned", "scheduled"]);
 function isBookingInScheduleStep(status) {
   return BOOKING_SCHEDULE_STEP_STATUSES.has(status);
@@ -427,24 +431,21 @@ export default function App() {
   const [loadingTab, setLoadingTab] = useState("");
   const loadedTabIdsRef = useRef(new Set());
   const tabLoadRequestRef = useRef(0);
+  const dashboardRefreshTimer = useRef(null);
   const [dashboard, setDashboard] = useState(null);
   const [adminUsers, setAdminUsers] = useState([]);
   const [activityLogs, setActivityLogs] = useState([]);
   const [bookings, setBookings] = useState([]);
-  const [bookingStatusFilter, setBookingStatusFilter] = useState("all");
-  const [bookingQuery, setBookingQuery] = useState({
-    search: "",
-    sort: "newest",
-    assignment: "all",
-    tripDate: "",
-    page: 1
-  });
+  const [bookingStatusFilter, setBookingStatusFilter] = useState(DEFAULT_BOOKING_FILTER);
+  const [bookingQuery, setBookingQuery] = useState(initialBookingQuery);
   const [bookingPageData, setBookingPageData] = useState({ items: [], total: 0, allTotal: 0, assignedCount: 0, pendingCount: 0, page: 1, pageSize: 10, totalPages: 1 });
   const [bookingPageLoading, setBookingPageLoading] = useState(false);
   const [bookingPageRevision, setBookingPageRevision] = useState(0);
   const [scheduleNotes, setScheduleNotes] = useState([]);
+  const [focusedScheduleBookingId, setFocusedScheduleBookingId] = useState("");
   const [archivedScheduleNotes, setArchivedScheduleNotes] = useState([]);
   const [vehicleTripPayments, setVehicleTripPayments] = useState([]);
+  const [focusedPaymentBookingIds, setFocusedPaymentBookingIds] = useState([]);
   const [archivedVehicleTripPayments, setArchivedVehicleTripPayments] = useState([]);
   const [tripExpenses, setTripExpenses] = useState([]);
   const [reminders, setReminders] = useState([]);
@@ -459,7 +460,7 @@ export default function App() {
   const [customerPageLoading, setCustomerPageLoading] = useState(false);
   const [customerPageRevision, setCustomerPageRevision] = useState(0);
   const [trips, setTrips] = useState([]);
-  const [tripQuery, setTripQuery] = useState({ search: "", status: "all", tripDate: "", page: 1 });
+  const [tripQuery, setTripQuery] = useState(initialTripQuery);
   const [tripPageData, setTripPageData] = useState({ items: [], total: 0, allTotal: 0, page: 1, pageSize: 10, totalPages: 1 });
   const [tripPageLoading, setTripPageLoading] = useState(false);
   const [tripPageRevision, setTripPageRevision] = useState(0);
@@ -472,7 +473,6 @@ export default function App() {
   const [vehicleImageFilter, setVehicleImageFilter] = useState("all");
   const [settingForm, setSettingForm] = useState(settingFormInitial);
   const [scheduleNoteForm, setScheduleNoteForm] = useState(scheduleNoteFormInitial);
-  const [editingScheduleNoteId, setEditingScheduleNoteId] = useState("");
   const [tripPaymentForm, setTripPaymentForm] = useState(tripPaymentFormInitial);
   const [editingTripPaymentId, setEditingTripPaymentId] = useState("");
   const [maintenanceForm, setMaintenanceForm] = useState(maintenanceFormInitial);
@@ -919,6 +919,7 @@ export default function App() {
           page: tripQuery.page,
           pageSize: 10,
           status: tripQuery.status,
+          id: tripQuery.id,
           search: tripQuery.search,
           ...dateRange
         });
@@ -939,7 +940,7 @@ export default function App() {
   }, [token, activeTab, currentAdmin, tripQuery, tripPageRevision]);
 
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token || !adminHasPermission(currentAdmin, "bookings.manage")) return undefined;
 
     const disconnect = connectBookingStream(token, {
       onMessage: (event) => {
@@ -954,19 +955,9 @@ export default function App() {
 
     return () => {
       disconnect?.();
+      window.clearTimeout(dashboardRefreshTimer.current);
     };
-  }, [token]);
-  const stats = useMemo(
-    () => [
-      { label: "Đơn mới", value: dashboard?.bookingCount ?? "-" },
-      { label: "Xe hiện có", value: dashboard?.vehicleCount ?? "-" },
-      { label: "Tài xế", value: dashboard?.driverCount ?? drivers.length },
-      { label: "Đơn chờ xử lý", value: dashboard?.pendingBookingCount ?? bookings.length },
-      { label: "Chuyến đi", value: dashboard?.tripCount ?? trips.length }
-    ],
-    [dashboard, drivers.length, bookings.length, trips.length]
-  );
-
+  }, [token, currentAdmin]);
   const settingsMap = useMemo(
     () => Object.fromEntries(siteSettings.map((item) => [item.key, item.value])),
     [siteSettings]
@@ -994,15 +985,6 @@ export default function App() {
     () => [...vehicleTripPayments, ...archivedVehicleTripPayments],
     [archivedVehicleTripPayments, vehicleTripPayments]
   );
-  const tripPaymentByBookingId = useMemo(
-    () =>
-      new Map(
-        allVehicleTripPayments
-          .filter((payment) => payment.bookingRequestId)
-          .map((payment) => [payment.bookingRequestId, payment])
-      ),
-    [allVehicleTripPayments]
-  );
   const finishedTripPaymentScheduleNoteIds = useMemo(
     () =>
       new Set(
@@ -1027,17 +1009,6 @@ export default function App() {
         (booking) => booking.status === "completed" && !scheduleNoteByBookingId.has(booking.id)
       ),
     [bookings, scheduleNoteByBookingId]
-  );
-  const scheduleQueueBookings = useMemo(
-    () =>
-      bookings.filter(
-        (booking) =>
-          isBookingInScheduleStep(booking.status) &&
-          !booking.tripId &&
-          !scheduleNoteByBookingId.has(booking.id) &&
-          !tripPaymentByBookingId.has(booking.id)
-      ),
-    [bookings, scheduleNoteByBookingId, tripPaymentByBookingId]
   );
   const todayKey = useMemo(() => getDayKey(new Date()), []);
   const dispatchTodayBookings = useMemo(
@@ -1098,8 +1069,8 @@ export default function App() {
       bookings
         .filter((booking) => {
           if (!booking.tripDate) return false;
-          if (["completed", "canceled", "cancelled"].includes(booking.status)) return false;
-          return !booking.tripId || booking.tripId === editingTripId;
+          if (booking.tripId) return booking.tripId === editingTripId;
+          return isBookingInScheduleStep(booking.status) && Boolean(booking.scheduleNotes?.length);
         })
         .sort(
           (left, right) =>
@@ -1112,6 +1083,7 @@ export default function App() {
     () =>
       scheduleNotes.filter((note) => {
         if (note.status !== "scheduled") return false;
+        if (note.bookingRequest?.tripId) return false;
         if (finishedTripPaymentScheduleNoteIds.has(note.id)) return false;
         if (note.bookingRequestId && finishedTripPaymentBookingIds.has(note.bookingRequestId)) return false;
 
@@ -1233,6 +1205,13 @@ export default function App() {
   }
 
   function handleAdminTabSelect(tabId) {
+    if (tabId === "bookings" && activeTab !== "bookings") {
+      setBookingStatusFilter(DEFAULT_BOOKING_FILTER);
+      setBookingQuery(initialBookingQuery);
+    }
+    if (tabId === "schedule-notes") setFocusedScheduleBookingId("");
+    if (tabId === "trips") setTripQuery(initialTripQuery);
+    if (tabId === "vehicle-trip-payments") setFocusedPaymentBookingIds([]);
     setActiveTab(tabId);
     setSidebarOpen(false);
   }
@@ -1263,6 +1242,12 @@ export default function App() {
   function applyBookingRealtimeEvent(event) {
     if (!event?.type || !event.booking?.id) return;
     setBookingPageRevision((revision) => revision + 1);
+    if (adminHasPermission(currentAdmin, "dashboard.view")) {
+      window.clearTimeout(dashboardRefreshTimer.current);
+      dashboardRefreshTimer.current = window.setTimeout(() => {
+        void fetchAdminDashboard(token).then(setDashboard).catch(() => {});
+      }, 300);
+    }
 
     if (event.type === "booking.created") {
       setBookings((current) =>
@@ -1271,20 +1256,12 @@ export default function App() {
           ...current.filter((booking) => booking.id !== event.booking.id)
         ])
       );
-      setDashboard((current) =>
-        current
-          ? {
-              ...current,
-              bookingCount: (current.bookingCount ?? 0) + 1
-            }
-          : current
-      );
       highlightBooking(event.booking.id);
       notifySuccess(
-        "Có booking mới.",
+        "Có đơn đặt xe mới.",
         event.booking.customerName
-          ? `${event.booking.customerName} vừa gửi yêu cầu đặt xe.`
-          : "Một khách hàng vừa gửi yêu cầu đặt xe."
+          ? `Đã nhận đơn của ${event.booking.customerName}.`
+          : ""
       );
       scheduleNotificationLogRefresh();
       scheduleCustomerRefresh();
@@ -1304,14 +1281,6 @@ export default function App() {
 
     if (event.type === "booking.deleted") {
       setBookings((current) => current.filter((booking) => booking.id !== event.booking.id));
-      setDashboard((current) =>
-        current
-          ? {
-              ...current,
-              bookingCount: Math.max((current.bookingCount ?? 1) - 1, 0)
-            }
-          : current
-      );
       scheduleNotificationLogRefresh(1200);
       scheduleCustomerRefresh(800);
     }
@@ -1434,9 +1403,12 @@ export default function App() {
     setCustomerPageData({ items: [], total: 0, allTotal: 0, vipCount: 0, repeatCount: 0, watchCount: 0, page: 1, pageSize: 10, totalPages: 1 });
     setTrips([]);
     setTripPageData({ items: [], total: 0, allTotal: 0, page: 1, pageSize: 10, totalPages: 1 });
-    setBookingQuery({ search: "", sort: "newest", assignment: "all", tripDate: "", page: 1 });
+    setBookingStatusFilter(DEFAULT_BOOKING_FILTER);
+    setBookingQuery(initialBookingQuery);
     setCustomerQuery({ search: "", status: "all", page: 1 });
-    setTripQuery({ search: "", status: "all", tripDate: "", page: 1 });
+    setTripQuery(initialTripQuery);
+    setFocusedScheduleBookingId("");
+    setFocusedPaymentBookingIds([]);
     setSiteSettings([]);
     setNotificationLogs([]);
     setAdminUserForm(adminUserFormInitial);
@@ -1505,22 +1477,36 @@ export default function App() {
     }
   }
 
+  async function handleCreateBooking(payload) {
+    try {
+      const booking = await createBooking(token, payload);
+      openBookingsTab();
+      highlightBooking(booking.id);
+      await reloadData();
+      return true;
+    } catch (error) {
+      notifyError(error, "Không thể tạo đơn đặt xe.");
+      return false;
+    }
+  }
+
+  function advanceBookingView(booking) {
+    if (isBookingInScheduleStep(booking.status) && booking.scheduleNotes?.length && !booking.tripId && adminHasPermission(currentAdmin, "schedule_notes.manage")) {
+      openScheduleNotesTab(booking.id);
+      notifySuccess("Đã lưu đơn và chuyển sang Lịch xe.");
+    } else if (isBookingInScheduleStep(booking.status) && !booking.scheduleNotes?.length && !booking.tripId) {
+      notifySuccess("Đã xác nhận đơn. Gán xe và nhập thời gian đi để tạo lịch.");
+    } else {
+      notifySuccess("Đã cập nhật đơn đặt xe.");
+    }
+  }
+
   async function handleBookingStatusChange(id, status) {
     try {
-      await updateBookingStatus(token, id, status);
+      const booking = await updateBookingStatus(token, id, status);
       await reloadData();
       scheduleNotificationLogRefresh(5200);
-      if (isBookingInScheduleStep(status)) {
-        setActiveTab("schedule-notes");
-        notifySuccess("Đã cập nhật booking và chuyển sang Lịch xe.");
-        return;
-      }
-      if (status === "completed") {
-        setActiveTab("vehicle-trip-payments");
-        notifySuccess("Đã cập nhật booking và chuyển sang Tiền xe.");
-        return;
-      }
-      notifySuccess("Đã cập nhật trạng thái booking.");
+      advanceBookingView(booking);
     } catch (error) {
       notifyError(error, "Không thể cập nhật booking.");
     }
@@ -1530,7 +1516,7 @@ export default function App() {
     setPageError("");
 
     try {
-      await updateBooking(token, id, {
+      const booking = await updateBooking(token, id, {
         customerName: payload.customerName.trim(),
         phoneNumber: payload.phoneNumber.trim(),
         pickupLocation: payload.pickupLocation.trim(),
@@ -1545,20 +1531,11 @@ export default function App() {
       });
       await reloadData();
       scheduleNotificationLogRefresh(5200);
-      if (isBookingInScheduleStep(payload.status)) {
-        setActiveTab("schedule-notes");
-        notifySuccess("Đã cập nhật booking và chuyển sang Lịch xe.");
-        return;
-      }
-      if (payload.status === "completed") {
-        setActiveTab("vehicle-trip-payments");
-        notifySuccess("Đã cập nhật booking và chuyển sang Tiền xe.");
-        return;
-      }
-      notifySuccess("Đã cập nhật booking.");
+      advanceBookingView(booking);
+      return true;
     } catch (error) {
-      notifyError(error, "Không thể cập nhật booking.");
-      throw error;
+      notifyError(error, "Không thể cập nhật đơn đặt xe.");
+      return false;
     }
   }
 
@@ -1586,8 +1563,8 @@ export default function App() {
 
   function handleBookingQueryChange(field, value) {
     if (field === "reset") {
-      setBookingStatusFilter("all");
-      setBookingQuery({ search: "", sort: "newest", assignment: "all", tripDate: "", page: 1 });
+      setBookingStatusFilter(DEFAULT_BOOKING_FILTER);
+      setBookingQuery(initialBookingQuery);
       return;
     }
 
@@ -1606,8 +1583,8 @@ export default function App() {
 
   function handleTripQueryChange(field, value) {
     setTripQuery((current) => field === "reset"
-      ? { search: "", status: "all", tripDate: "", page: 1 }
-      : { ...current, [field]: value, page: field === "page" ? value : 1 });
+      ? initialTripQuery
+      : { ...current, ...(field === "page" ? {} : { id: "" }), [field]: value, page: field === "page" ? value : 1 });
   }
 
   function retryActiveTabLoad() {
@@ -1635,6 +1612,7 @@ export default function App() {
           page,
           pageSize: 50,
           status: tripQuery.status,
+          id: tripQuery.id,
           search: tripQuery.search,
           ...dateRange
         });
@@ -2011,6 +1989,7 @@ export default function App() {
   function handleTripBookingToggle(bookingId) {
     setTripForm((current) => ({
       ...current,
+      status: editingTripId ? current.status : "draft",
       bookingIds: current.bookingIds.includes(bookingId)
         ? current.bookingIds.filter((id) => id !== bookingId)
         : [...current.bookingIds, bookingId]
@@ -2059,7 +2038,8 @@ export default function App() {
       if (editingTripId) {
         await updateTrip(token, editingTripId, payload);
       } else {
-        await createTrip(token, payload);
+        const trip = await createTrip(token, payload);
+        if (payload.bookingIds.length) setTripQuery({ ...initialTripQuery, id: trip.id });
       }
 
       resetTripForm();
@@ -2074,13 +2054,7 @@ export default function App() {
 
   async function handleTripNextStep(trip) {
     if (trip.status === "completed") {
-      if ((trip.bookings ?? []).length <= 1) {
-        handleCreateTripPaymentFromTrip(trip);
-      } else {
-        setActiveTab("vehicle-trip-payments");
-        resetTripPaymentForm();
-        notifySuccess("Đã mở danh sách thu tiền cho các booking trong chuyến.");
-      }
+      openPaymentsForTrip(trip);
       return;
     }
     if (trip.status === "canceled") return;
@@ -2110,10 +2084,11 @@ export default function App() {
         bookingIds: (trip.bookings ?? []).map((booking) => booking.id)
       });
       await reloadData();
-      if (nextStatus === "completed") setActiveTab("vehicle-trip-payments");
+      const canContinueToPayments = adminHasPermission(currentAdmin, "payments.manage");
+      if (nextStatus === "completed" && canContinueToPayments) openPaymentsForTrip(trip);
       notifySuccess(
         nextStatus === "completed"
-          ? "Đã hoàn tất chuyến. Tiếp tục ghi nhận tiền xe."
+          ? canContinueToPayments ? "Đã hoàn tất chuyến. Tiếp tục ghi nhận tiền xe." : "Đã hoàn tất chuyến."
           : nextStatus === "in_progress"
             ? "Chuyến đã bắt đầu."
             : "Chuyến đã xác nhận."
@@ -2157,10 +2132,12 @@ export default function App() {
 
   function openBookingsTab() {
     setActiveTab("bookings");
-    setBookingStatusFilter("new");
+    setBookingStatusFilter(DEFAULT_BOOKING_FILTER);
+    setBookingQuery(initialBookingQuery);
   }
 
-  function openScheduleNotesTab() {
+  function openScheduleNotesTab(bookingId = "") {
+    setFocusedScheduleBookingId(typeof bookingId === "string" ? bookingId : "");
     setActiveTab("schedule-notes");
     resetScheduleNoteForm();
   }
@@ -2172,6 +2149,7 @@ export default function App() {
 
   function openTripsTab() {
     setActiveTab("trips");
+    setTripQuery(initialTripQuery);
     resetTripForm();
   }
 
@@ -2183,18 +2161,22 @@ export default function App() {
     setDispatchVoucher({ type: "booking", item: booking });
   }
 
-  function handleCreateTripFromBooking(booking) {
+  function handleCreateTripFromSchedule(note) {
+    const booking = note.bookingRequest;
+    if (!booking || !adminHasPermission(currentAdmin, "trips.manage")) return;
     setActiveTab("trips");
+    setTripQuery(initialTripQuery);
     setEditingTripId("");
     setTripForm({
       ...tripFormInitial,
-      title: booking.customerName?.trim() ? `Chuyến - ${booking.customerName.trim()}` : "Chuyến từ booking",
-      tripDate: toDateTimeLocalValue(booking.tripDate),
-      pickupLocation: booking.pickupLocation ?? "",
-      dropoffLocation: booking.dropoffLocation ?? "",
-      vehicleId: booking.assignedVehicleId ?? "",
+      title: `Chuyến - ${note.customerName || booking.customerName || note.title}`,
+      tripDate: toDateTimeLocalValue(note.tripDate ?? booking.tripDate),
+      pickupLocation: note.pickupLocation ?? booking.pickupLocation ?? "",
+      dropoffLocation: note.dropoffLocation ?? booking.dropoffLocation ?? "",
+      vehicleId: note.vehicleId ?? "",
       driverId: booking.assignedDriverId ?? "",
-      bookingIds: [booking.id]
+      note: note.note ?? "",
+      bookingIds: [note.bookingRequestId]
     });
   }
 
@@ -2203,8 +2185,21 @@ export default function App() {
   }
 
   function openVehicleTripPaymentsTab() {
+    setFocusedPaymentBookingIds([]);
     setActiveTab("vehicle-trip-payments");
     resetTripPaymentForm();
+  }
+
+  function openPaymentsForTrip(trip) {
+    const bookingIds = (trip.bookings ?? []).map((booking) => booking.id);
+    if (!bookingIds.length) {
+      setFocusedPaymentBookingIds([]);
+      handleCreateTripPaymentFromTrip(trip);
+      return;
+    }
+    setFocusedPaymentBookingIds(bookingIds);
+    resetTripPaymentForm();
+    setActiveTab("vehicle-trip-payments");
   }
 
   function openVehicleMaintenancesTab() {
@@ -2251,7 +2246,6 @@ export default function App() {
   }
 
   function resetScheduleNoteForm() {
-    setEditingScheduleNoteId("");
     setScheduleNoteForm({
       ...scheduleNoteFormInitial,
       vehicleId: vehicles[0]?.id || ""
@@ -2274,44 +2268,21 @@ export default function App() {
             : "Ghi chú lịch xe")
       };
 
-      if (editingScheduleNoteId) {
-        await updateScheduleNote(token, editingScheduleNoteId, payload);
-      } else {
-        await createScheduleNote(token, payload);
-      }
+      await createScheduleNote(token, payload);
 
       resetScheduleNoteForm();
       await reloadData();
-      if (payload.status === "completed") {
-        setActiveTab("vehicle-trip-payments");
-        notifySuccess("Đã lưu lịch xe và chuyển sang Tiền xe.");
+      if (payload.status === "completed" && adminHasPermission(currentAdmin, "payments.manage")) {
+        openVehicleTripPaymentsTab();
+        notifySuccess("Đã lưu lịch xe và chuyển sang Thu tiền chuyến.");
         return;
       }
-      notifySuccess(
-        editingScheduleNoteId ? "Đã cập nhật lịch note." : "Đã tạo lịch note mới."
-      );
+      notifySuccess("Đã tạo lịch xe.");
     } catch (error) {
-      notifyError(error, "Không thể lưu lịch note.");
+      notifyError(error, "Không thể lưu lịch xe.");
     } finally {
       setSavingScheduleNote(false);
     }
-  }
-
-  function handleEditScheduleNote(note) {
-    setActiveTab("schedule-notes");
-    setEditingScheduleNoteId(note.id);
-    setScheduleNoteForm({
-      vehicleId: note.vehicleId,
-      bookingRequestId: note.bookingRequestId ?? "",
-      title: note.title ?? "",
-      customerName: note.customerName ?? note.bookingRequest?.customerName ?? "",
-      phoneNumber: note.phoneNumber ?? note.bookingRequest?.phoneNumber ?? "",
-      tripDate: toDateTimeLocalValue(note.tripDate),
-      pickupLocation: note.pickupLocation ?? note.bookingRequest?.pickupLocation ?? "",
-      dropoffLocation: note.dropoffLocation ?? note.bookingRequest?.dropoffLocation ?? "",
-      status: note.status ?? "scheduled",
-      note: note.note ?? ""
-    });
   }
 
   async function handleInlineUpdateScheduleNote(id, payload) {
@@ -2327,11 +2298,10 @@ export default function App() {
             ? `Giữ lịch cho ${payload.customerName.trim()}`
             : "Ghi chú lịch xe")
       });
-      if (editingScheduleNoteId === id) resetScheduleNoteForm();
       await reloadData();
-      if (payload.status === "completed") {
-        setActiveTab("vehicle-trip-payments");
-        notifySuccess("Đã hoàn thành chuyến và chuyển sang Tiền xe.");
+      if (payload.status === "completed" && adminHasPermission(currentAdmin, "payments.manage")) {
+        openVehicleTripPaymentsTab();
+        notifySuccess("Đã hoàn thành lịch xe và chuyển sang Thu tiền chuyến.");
         return;
       }
       notifySuccess("Đã cập nhật lịch xe.");
@@ -2396,7 +2366,6 @@ export default function App() {
 
     try {
       await deleteScheduleNote(token, id);
-      if (editingScheduleNoteId === id) resetScheduleNoteForm();
       await reloadData();
       notifySuccess("Đã chuyển lịch xe sang mục Dữ liệu.");
     } catch (error) {
@@ -3836,20 +3805,20 @@ export default function App() {
             <div className={loadingTab === activeTab ? "hidden" : ""}>
               {activeTab === "dashboard" ? (
                 <DashboardTab
-                  stats={stats}
+                  vehicleCount={dashboard?.vehicleCount}
+                  bookingQueueCount={dashboard?.pendingBookingCount}
                   bookings={bookings}
                   scheduleNotes={scheduleNotes}
                   trips={trips}
                   drivers={drivers}
-                  pendingBookings={dispatchPendingBookings}
                   assignedDrivers={dispatchAssignedDrivers}
                   busyVehicles={dispatchBusyVehicles}
                   payments={activeVehicleTripPayments}
                   reminders={reminders}
-                  handleOpenBookings={openBookingsTab}
-                  handleOpenScheduleNotes={openScheduleNotesTab}
-                  handleOpenTrips={openTripsTab}
-                  handleOpenVehicleTripPayments={openVehicleTripPaymentsTab}
+                  handleOpenBookings={allowedTabIds.includes("bookings") ? openBookingsTab : undefined}
+                  handleOpenScheduleNotes={allowedTabIds.includes("schedule-notes") ? openScheduleNotesTab : undefined}
+                  handleOpenTrips={allowedTabIds.includes("trips") ? openTripsTab : undefined}
+                  handleOpenVehicleTripPayments={allowedTabIds.includes("vehicle-trip-payments") ? openVehicleTripPaymentsTab : undefined}
                 />
               ) : null}
             {activeTab === "admin-users" ? (
@@ -3906,6 +3875,7 @@ export default function App() {
                     bookingPageLoading={bookingPageLoading}
                     onBookingQueryChange={handleBookingQueryChange}
                     fetchAllFilteredBookings={fetchAllFilteredBookingRecords}
+                    handleCreateBooking={handleCreateBooking}
                     handleBookingStatusChange={handleBookingStatusChange}
                     vehicles={vehicles}
                     drivers={drivers}
@@ -4012,6 +3982,7 @@ export default function App() {
                 handleEditTrip={handleEditTrip}
                 handleDeleteTrip={handleDeleteTrip}
                 handleTripNextStep={handleTripNextStep}
+                canOpenPayments={allowedTabIds.includes("vehicle-trip-payments")}
                 handleOpenTripVoucher={handleOpenTripVoucher}
                 resetTripForm={resetTripForm}
               />
@@ -4087,21 +4058,15 @@ export default function App() {
               <ScheduleNotesManager
                   notes={scheduleListNotes}
                   vehicles={vehicles}
-                  drivers={drivers}
-                  bookings={scheduleQueueBookings}
-                  payments={vehicleTripPayments}
+                  focusedBookingId={focusedScheduleBookingId}
+                  clearFocusedBooking={() => setFocusedScheduleBookingId("")}
                   scheduleNoteForm={scheduleNoteForm}
-                editingScheduleNoteId={editingScheduleNoteId}
                   savingScheduleNote={savingScheduleNote}
                   handleScheduleNoteFormChange={handleScheduleNoteFormChange}
                   handleCreateScheduleNote={handleCreateScheduleNote}
-                  handleEditScheduleNote={handleEditScheduleNote}
                   handleInlineUpdateScheduleNote={handleInlineUpdateScheduleNote}
-                  handleInlineUpdateBooking={handleInlineUpdateBooking}
-                  handleCreateTripFromBooking={handleCreateTripFromBooking}
+                  handleCreateTripFromSchedule={allowedTabIds.includes("trips") ? handleCreateTripFromSchedule : undefined}
                   handleDeleteScheduleNote={handleDeleteScheduleNote}
-                  resetScheduleNoteForm={resetScheduleNoteForm}
-                handleDeleteBooking={handleDeleteBooking}
               />
             ) : null}
             {activeTab === "vehicle-trip-payments" ? (
@@ -4110,6 +4075,8 @@ export default function App() {
                   linkedPayments={[...vehicleTripPayments, ...archivedVehicleTripPayments]}
                   scheduleNotes={paymentFlowScheduleItems}
                   bookings={paymentFlowBookings}
+                  focusedBookingIds={focusedPaymentBookingIds}
+                  onClearFocusedBookings={() => setFocusedPaymentBookingIds([])}
                   vehicles={vehicles}
                 tripPaymentForm={tripPaymentForm}
                 editingTripPaymentId={editingTripPaymentId}
