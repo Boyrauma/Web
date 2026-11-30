@@ -1,6 +1,8 @@
 ﻿const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 const API_BASE_URL = API_URL.replace(/\/api\/?$/, "");
 
+const BOOKING_CAPTCHA_TIMEOUT_MS = 10000;
+
 async function readJsonResponse(response) {
   const text = await response.text();
 
@@ -98,19 +100,30 @@ export async function fetchVehicleBySlug(slug) {
 }
 
 export async function fetchBookingCaptcha() {
-  const response = await fetch(`${API_URL}/booking-captcha`, {
-    cache: "no-store",
-    headers: {
-      Accept: "application/json"
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BOOKING_CAPTCHA_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${API_URL}/booking-captcha`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+      signal: controller.signal
+    });
+    const data = await readJsonResponse(response);
+
+    if (!response.ok || typeof data?.token !== "string" || !data.token) {
+      throw new Error(`Invalid booking verification response (${response.status})`);
     }
-  });
-  const data = await readJsonResponse(response);
 
-  if (!response.ok) {
-    throw new Error(data?.message ?? "Không thể tải captcha lúc này.");
+    return data;
+  } catch (error) {
+    const message = controller.signal.aborted
+      ? "Quá thời gian chờ xác thực đặt xe. Vui lòng thử lại."
+      : "Không thể tải xác thực đặt xe. Vui lòng thử lại.";
+    throw new Error(message, { cause: error });
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return data;
 }
 
 export async function createBookingRequest(payload) {

@@ -116,6 +116,17 @@ describe("Booking from a vehicle detail page", () => {
     );
   }
 
+  function fillBookingTrip() {
+    const nameField = screen.getByRole("textbox", { name: "Họ và tên" });
+    fireEvent.focus(nameField);
+    fireEvent.change(nameField, { target: { value: "Khách kiểm thử" } });
+    fireEvent.change(screen.getByLabelText("Số điện thoại"), { target: { value: "0900000000" } });
+    fireEvent.change(screen.getByLabelText("Ngày đi"), { target: { value: "2099-12-31" } });
+    fireEvent.change(screen.getByLabelText("Số người"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Điểm đón"), { target: { value: "Thanh Hóa" } });
+    fireEvent.change(screen.getByLabelText("Điểm đến"), { target: { value: "Hà Nội" } });
+  }
+
   it("keeps the vehicle page available when site settings return a 404", async () => {
     fetchSiteSettings.mockRejectedValueOnce(
       Object.assign(new Error("Không thể tải cấu hình website."), { statusCode: 404 })
@@ -149,14 +160,7 @@ describe("Booking from a vehicle detail page", () => {
     fireEvent.change(select, { target: { value: model } });
     fireEvent.change(noteField, { target: { value: "Đón lúc 7 giờ" } });
 
-    const nameField = screen.getByRole("textbox", { name: "Họ và tên" });
-    fireEvent.focus(nameField);
-    fireEvent.change(nameField, { target: { value: "Khách kiểm thử" } });
-    fireEvent.change(screen.getByLabelText("Số điện thoại"), { target: { value: "0900000000" } });
-    fireEvent.change(screen.getByLabelText("Ngày đi"), { target: { value: "2099-12-31" } });
-    fireEvent.change(screen.getByLabelText("Số người"), { target: { value: "3" } });
-    fireEvent.change(screen.getByLabelText("Điểm đón"), { target: { value: "Thanh Hóa" } });
-    fireEvent.change(screen.getByLabelText("Điểm đến"), { target: { value: "Hà Nội" } });
+    fillBookingTrip();
 
     const submit = await screen.findByRole("button", { name: "Gửi lịch xe" });
     expect(submit.disabled).toBe(false);
@@ -165,6 +169,33 @@ describe("Booking from a vehicle detail page", () => {
     await waitFor(() => expect(createBookingRequest).toHaveBeenCalledWith(expect.objectContaining({ note })));
     await screen.findByText("Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.");
     expect(noteField.value).toBe("");
+  });
+
+  it("shows the booking failure and preserves the draft while verification refreshes", async () => {
+    fetchBookingCaptcha.mockClear();
+    createBookingRequest.mockRejectedValueOnce(new Error("Không thể gửi yêu cầu lúc này."));
+    renderBookingRoutes(`/?xe=${vehicle.slug}#booking`);
+
+    const select = screen.getByRole("combobox", { name: "Mẫu xe mong muốn" });
+    await waitFor(() => expect(select.value).toBe(vehicle.slug));
+    const noteField = screen.getByRole("textbox", { name: "Ghi chú" });
+    fireEvent.change(noteField, { target: { value: "Đón lúc 7 giờ" } });
+    fillBookingTrip();
+
+    const submit = screen.getByRole("button", { name: /Gửi lịch xe|Đang chuẩn bị/ });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    expect(fetchBookingCaptcha).toHaveBeenCalledTimes(1);
+    fetchBookingCaptcha.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(submit);
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Không thể gửi yêu cầu lúc này.");
+    expect(fetchBookingCaptcha).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Đang gửi..." })).toBeNull();
+    expect(screen.getByRole("button", { name: "Đang chuẩn bị..." }).disabled).toBe(true);
+    expect(select.value).toBe(vehicle.slug);
+    expect(noteField.value).toBe("Đón lúc 7 giờ");
+    expect(screen.getByLabelText("Điểm đến").value).toBe("Hà Nội");
+    expect(screen.getByLabelText("Số điện thoại").value).toBe("0900000000");
   });
 
   it("leaves the vehicle unselected for an unknown booking URL", async () => {

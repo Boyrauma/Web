@@ -319,7 +319,7 @@ export default function HomePage() {
           }));
           setTurnstileState((current) => buildTurnstileState(captcha, current.resetKey));
         }
-      } catch {
+      } catch (error) {
         if (!ignore) {
           setCaptchaState({
             initialized: true,
@@ -331,7 +331,7 @@ export default function HomePage() {
             proofNonce: "",
             proofLoading: false,
             proofReady: false,
-            proofError: "Không thể tải captcha. Vui lòng thử lại."
+            proofError: error?.message || "Không thể tải xác thực đặt xe. Vui lòng thử lại."
           });
           setTurnstileState((current) => buildFallbackTurnstileState(current.resetKey));
         }
@@ -548,7 +548,7 @@ export default function HomePage() {
         captchaAnswer: derivedCaptchaAnswer
       }));
       setTurnstileState((current) => buildTurnstileState(captcha, current.resetKey));
-    } catch {
+    } catch (error) {
       setCaptchaState({
         initialized: true,
         loading: false,
@@ -559,7 +559,7 @@ export default function HomePage() {
         proofNonce: "",
         proofLoading: false,
         proofReady: false,
-        proofError: "Không thể tải captcha. Vui lòng thử lại."
+        proofError: error?.message || "Không thể tải xác thực đặt xe. Vui lòng thử lại."
       });
       setTurnstileState((current) => buildFallbackTurnstileState(current.resetKey));
     }
@@ -722,12 +722,16 @@ export default function HomePage() {
       }));
       await refreshCaptcha();
     } catch (error) {
+      setSubmitState({
+        loading: false,
+        message: "",
+        error: error?.message || "Không thể gửi yêu cầu lúc này."
+      });
       setFormData((current) => ({
         ...current,
         captchaAnswer: ""
       }));
       await refreshCaptcha();
-      setSubmitState({ loading: false, message: "", error: error.message });
     }
   }
 

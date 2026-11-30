@@ -5,9 +5,7 @@ import { resolvePublicBaseUrl } from "../utils/publicBaseUrl.js";
 import { ensureDefaultSiteSettings, PUBLIC_SITE_SETTING_KEYS } from "../utils/siteSettings.js";
 
 const router = Router();
-const TEMPLATE_CACHE_TTL_MS = 60 * 1000;
-let cachedTemplate = "";
-let templateExpiresAt = 0;
+const HTML_CACHE_CONTROL = "no-cache, must-revalidate";
 
 function escapeHtmlAttribute(value) {
   return String(value ?? "")
@@ -119,12 +117,9 @@ function toPostalAddress(address) {
 }
 
 async function getFrontendTemplate() {
-  if (cachedTemplate && Date.now() < templateExpiresAt) {
-    return cachedTemplate;
-  }
-
   const response = await fetch(`${env.frontendInternalUrl}/index.html`, {
     headers: { Accept: "text/html" },
+    cache: "no-store",
     signal: globalThis.AbortSignal.timeout(5000)
   });
 
@@ -132,10 +127,7 @@ async function getFrontendTemplate() {
     throw new Error(`Frontend template request failed with status ${response.status}.`);
   }
 
-  cachedTemplate = await response.text();
-  templateExpiresAt = Date.now() + TEMPLATE_CACHE_TTL_MS;
-
-  return cachedTemplate;
+  return response.text();
 }
 
 function buildVehicleDescription(vehicle, siteName) {
@@ -303,7 +295,7 @@ router.get("/home", async (request, response, next) => {
     });
 
     response.type("html");
-    response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    response.setHeader("Cache-Control", HTML_CACHE_CONTROL);
     return response.send(html);
   } catch (error) {
     return next(error);
@@ -342,7 +334,7 @@ router.get("/vehicles/:slug", async (request, response, next) => {
 
     response.status(publishedVehicle ? 200 : 404);
     response.type("html");
-    response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    response.setHeader("Cache-Control", HTML_CACHE_CONTROL);
     return response.send(html);
   } catch (error) {
     return next(error);

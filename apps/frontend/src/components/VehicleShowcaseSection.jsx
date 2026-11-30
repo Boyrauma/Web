@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import VehicleDetailContent from "./VehicleDetailContent";
 import { SECTION_NAVIGATION_EVENT } from "../utils/sectionNavigation";
 
@@ -41,37 +40,24 @@ export default function VehicleShowcaseSection({
                 const selected = selectedVehicle?.slug === vehicle.slug;
 
                 return (
-                  <div
+                  <button
                     key={vehicle.id}
-                    className={`flex min-w-0 items-stretch rounded-2xl border transition-colors ${
+                    type="button"
+                    onClick={() => selectVehicle(vehicle.slug)}
+                    aria-pressed={selected}
+                    aria-controls={previewId}
+                    className={`w-full min-w-0 cursor-pointer rounded-2xl border px-4 py-2.5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-amber ${
                       selected
                         ? "border-brand-amber bg-brand-navy text-white"
                         : "border-slate-200 bg-white text-brand-navy hover:border-brand-amber"
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => selectVehicle(vehicle.slug)}
-                      aria-pressed={selected}
-                      aria-controls={previewId}
-                      className="min-w-0 flex-1 cursor-pointer rounded-l-2xl px-4 py-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-amber"
-                    >
-                      <p className="break-words font-bold">{vehicle.name}</p>
-                      <p className={`mt-1 break-words text-sm ${selected ? "text-slate-200" : "text-slate-600"}`}>
-                        {vehicle.categoryName ? `${vehicle.categoryName} · ` : ""}
-                        {vehicle.seatCount} chỗ
-                      </p>
-                    </button>
-                    <Link
-                      to={`/xe/${encodeURIComponent(vehicle.slug)}`}
-                      aria-label={`Trang xe ${vehicle.name}`}
-                      className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-r-2xl border-l px-2.5 text-xs font-semibold hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-amber ${
-                        selected ? "border-white/20 text-slate-100" : "border-slate-200 text-brand-navy"
-                      }`}
-                    >
-                      Trang xe
-                    </Link>
-                  </div>
+                    <p className="break-words font-bold">{vehicle.name}</p>
+                    <p className={`mt-1 break-words text-sm ${selected ? "text-slate-200" : "text-slate-600"}`}>
+                      {vehicle.categoryName ? `${vehicle.categoryName} · ` : ""}
+                      {vehicle.seatCount} chỗ
+                    </p>
+                  </button>
                 );
               })}
             </div>
