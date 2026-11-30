@@ -25,6 +25,7 @@ import { ALL_ADMIN_PERMISSIONS, resolveAdminPermissions } from "../utils/adminPe
 import { normalizePhoneKey } from "../utils/phone.js";
 import { ensureDefaultSiteSettings } from "../utils/siteSettings.js";
 import { generateVehiclePreviews } from "../utils/vehiclePreviews.js";
+import { createVehicleSchema, updateVehicleSchema } from "../utils/vehicleSchemas.js";
 
 const router = Router();
 
@@ -2397,18 +2398,6 @@ const serviceSchema = z.object({
   isPublished: z.boolean().optional()
 });
 
-const vehicleSchema = z.object({
-  categoryId: z.string().min(1),
-  name: z.string().min(1),
-  slug: z.string().min(1),
-  seatCount: z.number().int().min(1),
-  shortDescription: z.string().optional().nullable(),
-  description: z.string().optional().nullable(),
-  features: z.array(z.string()).optional(),
-  isFeatured: z.boolean().optional(),
-  isPublished: z.boolean().optional()
-});
-
 const vehicleCategorySchema = z.object({
   name: z.string().min(1),
   slug: z.string().min(1),
@@ -2679,7 +2668,7 @@ router.get("/vehicles", requireAdminPermission("vehicles.manage"), async (reques
 });
 
 router.post("/vehicles", requireAdminPermission("vehicles.manage"), async (request, response) => {
-  const parsed = vehicleSchema.safeParse(request.body);
+  const parsed = createVehicleSchema.safeParse(request.body);
 
   if (!parsed.success) {
     return response.status(400).json({
@@ -2689,24 +2678,14 @@ router.post("/vehicles", requireAdminPermission("vehicles.manage"), async (reque
   }
 
   const vehicle = await prisma.vehicle.create({
-    data: {
-      categoryId: parsed.data.categoryId,
-      name: parsed.data.name,
-      slug: parsed.data.slug,
-      seatCount: parsed.data.seatCount,
-      shortDescription: parsed.data.shortDescription ?? null,
-      description: parsed.data.description ?? null,
-      features: parsed.data.features ?? [],
-      isFeatured: parsed.data.isFeatured ?? false,
-      isPublished: parsed.data.isPublished ?? true
-    }
+    data: parsed.data
   });
 
   return response.status(201).json(vehicle);
 });
 
 router.patch("/vehicles/:id", requireAdminPermission("vehicles.manage"), async (request, response) => {
-  const parsed = vehicleSchema.safeParse(request.body);
+  const parsed = updateVehicleSchema.safeParse(request.body);
 
   if (!parsed.success) {
     return response.status(400).json({
@@ -2717,17 +2696,7 @@ router.patch("/vehicles/:id", requireAdminPermission("vehicles.manage"), async (
 
   const vehicle = await prisma.vehicle.update({
     where: { id: request.params.id },
-    data: {
-      categoryId: parsed.data.categoryId,
-      name: parsed.data.name,
-      slug: parsed.data.slug,
-      seatCount: parsed.data.seatCount,
-      shortDescription: parsed.data.shortDescription ?? null,
-      description: parsed.data.description ?? null,
-      features: parsed.data.features ?? [],
-      isFeatured: parsed.data.isFeatured ?? false,
-      isPublished: parsed.data.isPublished ?? true
-    }
+    data: parsed.data
   });
 
   return response.json(vehicle);

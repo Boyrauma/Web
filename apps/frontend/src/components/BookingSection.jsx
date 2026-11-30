@@ -32,6 +32,9 @@ export default function BookingSection({
     !captchaState.token ||
     !captchaState.proofNonce;
   const isWaitingForTurnstile = turnstileState.enabled && !turnstileState.token;
+  const verificationError =
+    (isWaitingForTurnstile && turnstileState.error) ||
+    (captchaState.initialized && !captchaState.proofLoading && captchaState.proofError);
   const isSubmitDisabled =
     submitState.loading || isBackgroundVerificationPreparing || isWaitingForTurnstile;
   const minimumTripDate = getTodayInputValue();
@@ -228,12 +231,12 @@ export default function BookingSection({
               />
             </div>
           ) : null}
-          {captchaState.initialized && captchaState.proofError && !captchaState.proofLoading ? (
+          {verificationError ? (
             <div
               role="alert"
               className="flex flex-col gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900 md:col-span-2 sm:flex-row sm:items-center sm:justify-between"
             >
-              <span>{captchaState.proofError}</span>
+              <span>{verificationError}</span>
               <button
                 type="button"
                 onClick={handleCaptchaRetry}

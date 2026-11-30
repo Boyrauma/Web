@@ -51,7 +51,9 @@
                 {editingVehicleId ? "Sửa xe" : "Tạo xe"}
               </h3>
               <p className="mt-2 text-sm text-admin-steel">
-                Chỉ cần nhập nhóm xe, tên, số chỗ, mô tả và tiện ích. Hệ thống tự sinh mã kỹ thuật.
+                {editingVehicleId
+                  ? "Cập nhật thông tin xe sẽ giữ nguyên đường dẫn trang chi tiết."
+                  : "Hệ thống tự tạo đường dẫn trang chi tiết từ tên xe khi tạo mới."}
               </p>
             </div>
             {editingVehicleId ? (

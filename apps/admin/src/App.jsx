@@ -3179,7 +3179,6 @@ export default function App() {
     try {
       const payload = {
         ...vehicleForm,
-        slug: slugify(vehicleForm.name),
         features: vehicleForm.features
           .split(",")
           .map((item) => item.trim())
@@ -3189,7 +3188,7 @@ export default function App() {
       if (editingVehicleId) {
         await updateVehicle(token, editingVehicleId, payload);
       } else {
-        await createVehicle(token, payload);
+        await createVehicle(token, { ...payload, slug: slugify(vehicleForm.name) });
       }
 
       setVehicleForm({

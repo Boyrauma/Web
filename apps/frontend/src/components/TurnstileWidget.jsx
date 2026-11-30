@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+const SCRIPT_LOAD_TIMEOUT_MS = 12000;
 let turnstileScriptPromise;
 
 function loadTurnstileScript() {
@@ -12,24 +13,39 @@ function loadTurnstileScript() {
   }
 
   turnstileScriptPromise = new Promise((resolve, reject) => {
-    const existingScript = document.querySelector('script[data-turnstile-script="true"]');
+    const script = document.createElement("script");
+    const timeout = window.setTimeout(handleLoadFailure, SCRIPT_LOAD_TIMEOUT_MS);
 
-    if (existingScript) {
-      existingScript.addEventListener("load", () => resolve(window.turnstile), { once: true });
-      existingScript.addEventListener("error", () => reject(new Error("load-failed")), {
-        once: true
-      });
-      return;
+    function clearLoadHandlers() {
+      window.clearTimeout(timeout);
+      script.onload = null;
+      script.onerror = null;
     }
 
-    const script = document.createElement("script");
+    function handleLoadFailure() {
+      clearLoadHandlers();
+      script.remove();
+      reject(new Error("load-failed"));
+    }
+
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
     script.defer = true;
     script.dataset.turnstileScript = "true";
-    script.onload = () => resolve(window.turnstile);
-    script.onerror = () => reject(new Error("load-failed"));
+    script.onload = () => {
+      if (!window.turnstile?.render) {
+        handleLoadFailure();
+        return;
+      }
+
+      clearLoadHandlers();
+      resolve(window.turnstile);
+    };
+    script.onerror = handleLoadFailure;
     document.head.appendChild(script);
+  }).catch((error) => {
+    turnstileScriptPromise = undefined;
+    throw error;
   });
 
   return turnstileScriptPromise;
@@ -50,7 +66,6 @@ function getTurnstileSize() {
 
 export default function TurnstileWidget({ siteKey, resetKey, onTokenChange, onError }) {
   const containerRef = useRef(null);
-  const widgetIdRef = useRef(null);
   const onTokenChangeRef = useRef(onTokenChange);
   const onErrorRef = useRef(onError);
   const [widgetSize, setWidgetSize] = useState(getTurnstileSize);
@@ -77,11 +92,14 @@ export default function TurnstileWidget({ siteKey, resetKey, onTokenChange, onEr
 
   useEffect(() => {
     let cancelled = false;
+    let widgetId = null;
 
     async function renderWidget() {
       if (!siteKey || !containerRef.current) {
         return;
       }
+
+      onTokenChangeRef.current("");
 
       try {
         const turnstile = await loadTurnstileScript();
@@ -90,20 +108,23 @@ export default function TurnstileWidget({ siteKey, resetKey, onTokenChange, onEr
           return;
         }
 
-        widgetIdRef.current = turnstile.render(containerRef.current, {
+        widgetId = turnstile.render(containerRef.current, {
           sitekey: siteKey,
           action: "booking",
           theme: "light",
           size: widgetSize,
           callback: (token) => {
+            if (cancelled) return;
             onErrorRef.current("");
             onTokenChangeRef.current(token ?? "");
           },
           "expired-callback": () => {
+            if (cancelled) return;
             onTokenChangeRef.current("");
             onErrorRef.current("Phiên xác thực Cloudflare đã hết hạn. Vui lòng xác thực lại.");
           },
           "error-callback": (errorCode) => {
+            if (cancelled) return;
             onTokenChangeRef.current("");
             onErrorRef.current(getTurnstileErrorMessage(errorCode));
           }
@@ -121,22 +142,11 @@ export default function TurnstileWidget({ siteKey, resetKey, onTokenChange, onEr
     return () => {
       cancelled = true;
 
-      if (widgetIdRef.current !== null && window.turnstile?.remove) {
-        window.turnstile.remove(widgetIdRef.current);
-        widgetIdRef.current = null;
+      if (widgetId !== null) {
+        window.turnstile?.remove?.(widgetId);
       }
     };
-  }, [siteKey, widgetSize]);
-
-  useEffect(() => {
-    if (widgetIdRef.current === null || !window.turnstile?.reset) {
-      return;
-    }
-
-    onTokenChangeRef.current("");
-    onErrorRef.current("");
-    window.turnstile.reset(widgetIdRef.current);
-  }, [resetKey]);
+  }, [siteKey, widgetSize, resetKey]);
 
   return (
     <div

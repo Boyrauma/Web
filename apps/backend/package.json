@@ -7,7 +7,7 @@
     "dev": "node --watch src/server.js",
     "build": "node --check src/server.js",
     "lint": "eslint src --ext js",
-    "test": "node --test src/utils/publicBaseUrl.test.js src/utils/vehiclePreviews.test.js",
+    "test": "node --test src/utils/publicBaseUrl.test.js src/utils/vehiclePreviews.test.js src/utils/vehicleSchemas.test.js",
     "start": "node src/server.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

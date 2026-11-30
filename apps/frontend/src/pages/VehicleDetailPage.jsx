@@ -43,31 +43,33 @@ export default function VehicleDetailPage() {
     setSelectedImageUrl("");
     setState({ loading: true, error: "", notFound: false });
 
-    async function loadData() {
+    async function loadVehicle() {
       try {
-        const [settingsData, vehicleData] = await Promise.all([
-          fetchSiteSettings(),
-          fetchVehicleBySlug(slug)
-        ]);
+        const vehicleData = await fetchVehicleBySlug(slug);
 
         if (!ignore) {
-          setSiteSettings(settingsData);
           setVehicle(vehicleData);
           setSelectedImageUrl(vehicleData.images?.[0]?.imageUrl ?? "");
           setState({ loading: false, error: "", notFound: false });
         }
       } catch (error) {
         if (!ignore) {
+          const notFound = error?.statusCode === 404;
           setState({
             loading: false,
-            error: error.statusCode === 404 ? "" : error.message,
-            notFound: error.statusCode === 404
+            error: notFound ? "" : error?.message || "Không thể tải chi tiết xe.",
+            notFound
           });
         }
       }
     }
 
-    loadData();
+    void fetchSiteSettings().then((settingsData) => {
+      if (!ignore) setSiteSettings(settingsData);
+    }).catch(() => {
+      // Keep the default branding and contact information.
+    });
+    void loadVehicle();
 
     return () => {
       ignore = true;

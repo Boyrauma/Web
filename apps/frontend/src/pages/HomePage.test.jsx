@@ -116,6 +116,17 @@ describe("Booking from a vehicle detail page", () => {
     );
   }
 
+  it("keeps the vehicle page available when site settings return a 404", async () => {
+    fetchSiteSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Không thể tải cấu hình website."), { statusCode: 404 })
+    );
+
+    renderBookingRoutes(`/xe/${vehicle.slug}`);
+
+    expect(await screen.findByRole("heading", { name: vehicle.name, level: 1 })).toBeTruthy();
+    expect(screen.queryByText("Dòng xe này hiện không còn hiển thị")).toBeNull();
+  });
+
   it.each([
     ["keeps", vehicle.slug, "Mẫu xe mong muốn: VinFast Lux A2.0\nĐón lúc 7 giờ"],
     ["changes", alternativeVehicle.slug, "Mẫu xe mong muốn: Hyundai Santa Fe\nĐón lúc 7 giờ"],
@@ -255,6 +266,30 @@ describe("HomePage vehicle showcase", () => {
     );
   }
 
+  it("shows the loaded fleet while settings are pending and services fail", async () => {
+    fetchSiteSettings.mockReturnValueOnce(new Promise(() => {}));
+    fetchServices.mockRejectedValueOnce(new Error("Không thể tải dịch vụ."));
+
+    renderShowcaseRoutes("/");
+
+    expect(await screen.findByRole("article", { name: vinfast.name })).toBeTruthy();
+    const services = within(document.getElementById("dich-vu"));
+    expect(services.getByText("Không thể tải dịch vụ.")).toBeTruthy();
+    expect(services.getByRole("heading", { name: "Thuê xe du lịch" })).toBeTruthy();
+  });
+
+  it("keeps custom services available and reports a failed fleet request separately", async () => {
+    fetchServices.mockResolvedValueOnce([{ slug: "xe-cong-ty", title: "Chuyến xe theo lịch công ty" }]);
+    fetchVehicleCategories.mockRejectedValueOnce(new Error("Fleet request failed."));
+
+    renderShowcaseRoutes("/");
+
+    expect(await screen.findByText("Không thể tải danh sách xe lúc này.")).toBeTruthy();
+    const services = within(document.getElementById("dich-vu"));
+    expect(services.getByRole("heading", { name: "Chuyến xe theo lịch công ty" })).toBeTruthy();
+    expect(services.queryByText("Không thể tải danh sách xe lúc này.")).toBeNull();
+  });
+
   it("shows vehicle information, a gallery and trip guidance together on the homepage", async () => {
     renderShowcaseRoutes("/");
 
@@ -263,10 +298,10 @@ describe("HomePage vehicle showcase", () => {
     expect(vinfastDetails.getByRole("heading", { name: vinfast.name })).toBeTruthy();
     const vinfastFit = within(vinfastDetails.getByRole("region", { name: "Chuyến đi phù hợp" }));
     expect(vinfastFit.getByText("Đưa đón đối tác và khách riêng")).toBeTruthy();
-    expect(vinfastFit.getByText("Đón trả nhiều điểm trong phố")).toBeTruthy();
+    expect(vinfastFit.getByText("Đi công tác nhiều điểm")).toBeTruthy();
     const vinfastPriority = within(vinfastDetails.getByRole("region", { name: "Ưu điểm khi chọn xe" }));
     expect(vinfastPriority.getByText("Không gian riêng cho nhóm ít người")).toBeTruthy();
-    expect(vinfastPriority.getByText("Dễ xếp xe khi lịch đã rõ")).toBeTruthy();
+    expect(vinfastPriority.getByText("Đi theo lịch đã hẹn")).toBeTruthy();
     const vinfastSelector = showcase.getByRole("button", {
       name: "VinFast Lux A2.0 Xe 4–7 chỗ · 4 chỗ",
       pressed: true
@@ -289,18 +324,18 @@ describe("HomePage vehicle showcase", () => {
     expect(preview.getByText("7 chỗ")).toBeTruthy();
     expect(preview.getByText(santafe.shortDescription)).toBeTruthy();
     const santaFeFit = within(preview.getByRole("region", { name: "Chuyến đi phù hợp" }));
-    expect(santaFeFit.getByText("Gia đình đi tỉnh, đón sân bay và lịch công tác cần xe êm, gọn và dễ lên xuống."))
+    expect(santaFeFit.getByText("Hợp với gia đình muốn đi cùng nhau theo lịch riêng."))
       .toBeTruthy();
     expect(santaFeFit.getByText("Chuyến đi gia đình")).toBeTruthy();
-    expect(santaFeFit.getByText("Đón tiễn sân bay")).toBeTruthy();
-    expect(santaFeFit.getByText("Hợp với nhà có người lớn tuổi hoặc trẻ nhỏ vì khoang ngồi dễ chịu, lên xe gọn và không quá cao."))
+    expect(santaFeFit.getByText("Đón, tiễn sân bay")).toBeTruthy();
+    expect(santaFeFit.getByText("Đi nghỉ cuối tuần, về quê hoặc thăm người thân theo giờ khởi hành của cả nhà."))
       .toBeTruthy();
     const santaFePriority = within(preview.getByRole("region", { name: "Ưu điểm khi chọn xe" }));
-    expect(santaFePriority.getByText("Ưu tiên sự riêng tư, khoang ngồi thoải mái và lịch trình rõ từ đầu."))
+    expect(santaFePriority.getByText("Thêm chỗ ngồi cho gia đình so với xe sedan 4 chỗ."))
       .toBeTruthy();
-    expect(santaFePriority.getByText("Diện mạo chỉn chu khi đi công tác")).toBeTruthy();
-    expect(santaFePriority.getByText("Linh hoạt với lịch có nhiều điểm dừng")).toBeTruthy();
-    expect(santaFePriority.getByText("Dễ đi nội thành, liên huyện hoặc các lịch trình có vài điểm dừng mà vẫn giữ nhịp chuyến gọn."))
+    expect(santaFePriority.getByText("Cân đối chỗ để hành lý")).toBeTruthy();
+    expect(santaFePriority.getByText("Chủ động điểm dừng")).toBeTruthy();
+    expect(santaFePriority.getByText("Có thể hẹn trước những điểm cả nhà cần ghé hoặc nghỉ trên đường."))
       .toBeTruthy();
     expect(preview.queryByText("Dòng xe này hợp với kiểu chuyến nào")).toBeNull();
     expect(preview.queryByText("Đưa đón đối tác và khách riêng")).toBeNull();
@@ -405,7 +440,7 @@ describe("HomePage vehicle showcase", () => {
       const details = within(screen.getByRole("main"));
       expect(within(details.getByRole("region", { name: "Chuyến đi phù hợp" })).getByText("Chuyến đi gia đình"))
         .toBeTruthy();
-      expect(within(details.getByRole("region", { name: "Ưu điểm khi chọn xe" })).getByText("Linh hoạt với lịch có nhiều điểm dừng"))
+      expect(within(details.getByRole("region", { name: "Ưu điểm khi chọn xe" })).getByText("Chủ động điểm dừng"))
         .toBeTruthy();
       expect(details.queryByText("Dòng xe này hợp với kiểu chuyến nào")).toBeNull();
       expect(details.queryByRole("button", { name: "Phóng to ảnh", exact: true })).toBeNull();

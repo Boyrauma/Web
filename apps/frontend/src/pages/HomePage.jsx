@@ -145,7 +145,7 @@ export default function HomePage() {
     images: [],
     currentIndex: 0
   });
-  const [pageState, setPageState] = useState({ loading: true, error: "" });
+  const [pageState, setPageState] = useState({ loading: true, servicesError: "", fleetError: "" });
   const [formData, setFormData] = useState({
     customerName: "",
     phoneNumber: "",
@@ -193,28 +193,38 @@ export default function HomePage() {
   useEffect(() => {
     let ignore = false;
 
-    async function loadPageData() {
-      try {
-        const [settingsData, servicesData, categoriesData] = await Promise.all([
-          fetchSiteSettings(),
-          fetchServices(),
-          fetchVehicleCategories()
-        ]);
-
-        if (!ignore) {
-          setSiteSettings(settingsData);
-          setServices(servicesData);
-          setVehicleCategories(categoriesData);
-          setPageState({ loading: false, error: "" });
-        }
-      } catch (error) {
-        if (!ignore) {
-          setPageState({ loading: false, error: error.message });
-        }
+    const settingsRequest = fetchSiteSettings().then((settingsData) => {
+      if (!ignore) setSiteSettings(settingsData);
+    });
+    const servicesRequest = fetchServices().then(
+      (servicesData) => {
+        if (!ignore) setServices(servicesData);
+      },
+      (error) => {
+        if (ignore) return;
+        setPageState((current) => ({
+          ...current,
+          servicesError: error?.message || "Không thể tải dịch vụ."
+        }));
       }
-    }
+    );
+    const fleetRequest = fetchVehicleCategories().then(
+      (categoriesData) => {
+        if (!ignore) setVehicleCategories(categoriesData);
+      },
+      () => {
+        if (ignore) return;
+        setPageState((current) => ({
+          ...current,
+          fleetError: "Không thể tải danh sách xe lúc này."
+        }));
+      }
+    );
 
-    loadPageData();
+    // Deep links scroll after all sections have settled, even if some use fallback content.
+    void Promise.allSettled([settingsRequest, servicesRequest, fleetRequest]).then(() => {
+      if (!ignore) setPageState((current) => ({ ...current, loading: false }));
+    });
 
     return () => {
       ignore = true;
@@ -738,6 +748,11 @@ export default function HomePage() {
           siteName={settingsMap.site_name}
           backgroundImageUrl={heroBackgroundUrl}
         />
+        {pageState.fleetError ? (
+          <p role="status" className="site-shell mx-auto px-4 pt-4 text-sm font-semibold text-rose-700 sm:px-6">
+            {pageState.fleetError}
+          </p>
+        ) : null}
         <FleetSection
           vehicleCategories={vehicleCategories}
           resolveAssetUrl={resolveAssetUrl}
@@ -755,7 +770,7 @@ export default function HomePage() {
         />
         <ServicesSection
           services={services}
-          error={pageState.error}
+          error={pageState.servicesError}
           hotline={settingsMap.hotline}
           address={settingsMap.address}
         />
