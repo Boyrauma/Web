@@ -4,6 +4,13 @@ import {
   getBookingStatusClass,
   getBookingStatusLabel
 } from "../utils/bookingStatus";
+import {
+  bookingNeedsPickupTime,
+  formatBookingTripDate,
+  formatVietnamDateTime,
+  toIsoVietnamDateTime,
+  toVietnamDateTimeInputValue
+} from "../utils/dateInput";
 import AdminPagination from "./AdminPagination";
 
 const bookingSortOptions = [
@@ -21,42 +28,22 @@ const assignmentFilterOptions = [
 const newOrderFields = [
   { name: "customerName", label: "Họ và tên", minLength: 2, maxLength: 100 },
   { name: "phoneNumber", label: "Số điện thoại", type: "tel", minLength: 8, maxLength: 20 },
-  { name: "tripDate", label: "Ngày và giờ đi", type: "datetime-local" },
+  { name: "tripDate", label: "Ngày và giờ đón (giờ Việt Nam)", type: "datetime-local" },
   { name: "passengerCount", label: "Số khách", type: "number", min: 1, max: 200 },
   { name: "pickupLocation", label: "Điểm đón", minLength: 2, maxLength: 200 },
   { name: "dropoffLocation", label: "Điểm trả", minLength: 2, maxLength: 200 }
 ];
 
-function formatDateTime(value) {
-  if (!value) return "Chưa có thời gian";
-
-  return new Date(value).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
-
-function toDateTimeInputValue(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
-}
-
 function createInlineDraft(booking) {
+  const dateTime = toVietnamDateTimeInputValue(booking.tripDate);
   return {
     customerName: booking.customerName ?? "",
     phoneNumber: booking.phoneNumber ?? "",
     pickupLocation: booking.pickupLocation ?? "",
     dropoffLocation: booking.dropoffLocation ?? "",
-    tripDate: toDateTimeInputValue(booking.tripDate),
+    pickupDate: dateTime.slice(0, 10),
+    pickupTime: bookingNeedsPickupTime(booking) ? "" : dateTime.slice(11),
+    pickupFieldsChanged: false,
     note: booking.note ?? "",
     internalNote: booking.internalNote ?? "",
     cancelReason: booking.cancelReason ?? "",
@@ -110,7 +97,11 @@ export default function BookingsTab({
 
   function handleInlineFieldChange(event) {
     const { name, value } = event.target;
-    setInlineDraft((current) => (current ? { ...current, [name]: value } : current));
+    setInlineDraft((current) => current ? {
+      ...current,
+      [name]: value,
+      pickupFieldsChanged: current.pickupFieldsChanged || name === "pickupDate" || name === "pickupTime"
+    } : current);
   }
 
   function startInlineEdit(booking, status) {
@@ -143,7 +134,7 @@ export default function BookingsTab({
     try {
       const created = await handleCreateBooking({
         ...fields,
-        tripDate: new Date(fields.tripDate).toISOString(),
+        tripDate: toIsoVietnamDateTime(fields.tripDate),
         passengerCount: Number(fields.passengerCount)
       });
       if (created) setShowCreateOrder(false);
@@ -172,7 +163,7 @@ export default function BookingsTab({
       ...exportBookings.map((booking) => [
         booking.customerName,
         booking.phoneNumber,
-        formatDateTime(booking.tripDate),
+        formatBookingTripDate(booking),
         getBookingStatusLabel(booking.status),
         booking.assignedVehicleId && booking.assignedDriverId
           ? "Da gan du"
@@ -378,11 +369,11 @@ export default function BookingsTab({
                       )}
                     </div>
                     <p className="mt-1 text-sm font-semibold text-admin-steel">
-                      {formatDateTime(isInlineEditing ? inlineDraft.tripDate : booking.tripDate)}
+                      {formatBookingTripDate(booking)}
                     </p>
                     {!isInlineEditing ? (
                       <p className="mt-1 text-xs font-semibold text-slate-500">
-                        Tạo lúc: {formatDateTime(booking.createdAt)}
+                        Tạo lúc: {formatVietnamDateTime(booking.createdAt)}
                       </p>
                     ) : null}
                   </div>
@@ -403,13 +394,31 @@ export default function BookingsTab({
                             onChange={handleInlineFieldChange}
                             placeholder="Số điện thoại"
                           />
-                          <input
-                            className="admin-field"
-                            type="datetime-local"
-                            name="tripDate"
-                            value={inlineDraft.tripDate}
-                            onChange={handleInlineFieldChange}
-                          />
+                          <label className="block space-y-1">
+                            <span className="text-sm font-semibold">Ngày đón</span>
+                            <input
+                              className="admin-field"
+                              type="date"
+                              name="pickupDate"
+                              value={inlineDraft.pickupDate}
+                              onChange={handleInlineFieldChange}
+                              disabled={Boolean(booking.tripId)}
+                            />
+                          </label>
+                          <label className="block space-y-1">
+                            <span className="text-sm font-semibold">Giờ đón (giờ Việt Nam)</span>
+                            <input
+                              className="admin-field"
+                              type="time"
+                              name="pickupTime"
+                              value={inlineDraft.pickupTime}
+                              onChange={handleInlineFieldChange}
+                              disabled={Boolean(booking.tripId)}
+                            />
+                          </label>
+                          {booking.tripId ? (
+                            <p className="text-xs text-admin-steel">Đổi giờ hoặc phân công tại Chuyến đi.</p>
+                          ) : null}
                         </div>
                       </div>
 
@@ -443,6 +452,7 @@ export default function BookingsTab({
                           <select
                             className="admin-select"
                             name="assignedVehicleId"
+                            disabled={Boolean(booking.tripId)}
                             value={inlineDraft.assignedVehicleId}
                             onChange={handleInlineFieldChange}
                           >
@@ -456,6 +466,7 @@ export default function BookingsTab({
                           <select
                             className="admin-select"
                             name="assignedDriverId"
+                            disabled={Boolean(booking.tripId)}
                             value={inlineDraft.assignedDriverId}
                             onChange={handleInlineFieldChange}
                           >
@@ -574,7 +585,7 @@ export default function BookingsTab({
                                 {item.note ? <p className="mt-1 text-admin-steel">{item.note}</p> : null}
                               </div>
                               <div className="text-right text-xs text-slate-500">
-                                <p>{formatDateTime(item.createdAt)}</p>
+                                <p>{formatVietnamDateTime(item.createdAt)}</p>
                                 <p>{item.changedByAdmin?.fullName || "Hệ thống"}</p>
                               </div>
                             </div>
@@ -597,7 +608,7 @@ export default function BookingsTab({
                     {isInlineEditing
                       ? savingInlineId === booking.id
                         ? "Đang lưu..."
-                        : inlineDraft.status === "confirmed" && inlineDraft.assignedVehicleId && inlineDraft.tripDate && !booking.tripId
+                        : inlineDraft.status === "confirmed" && inlineDraft.assignedVehicleId && inlineDraft.pickupDate && inlineDraft.pickupTime && !booking.tripId
                           ? "Lưu và sang Lịch xe"
                           : "Lưu"
                       : "Sửa"}

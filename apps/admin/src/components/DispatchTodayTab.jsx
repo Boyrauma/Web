@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { getBookingStatusClass, getBookingStatusLabel } from "../utils/bookingStatus";
+import { formatBookingTripDate, getVietnamDayKey as getDayKey } from "../utils/dateInput";
 
 function formatDateTime(value) {
   if (!value) return "Chưa có thời gian";
@@ -8,23 +9,12 @@ function formatDateTime(value) {
   if (Number.isNaN(date.getTime())) return "Chưa có thời gian";
 
   return date.toLocaleString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit"
   });
-}
-
-function getDayKey(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 function formatCurrency(value) {
@@ -55,6 +45,12 @@ const assignmentFilterOptions = [
   { value: "partial", label: "Thiếu phân công" },
   { value: "assigned", label: "Đã gán đủ" }
 ];
+
+const dispatchTripStatuses = {
+  draft: "Bản nháp",
+  confirmed: "Đã xác nhận",
+  in_progress: "Đang chạy"
+};
 
 function matchesAssignmentFilter(booking, filterValue) {
   if (filterValue === "all") return true;
@@ -93,7 +89,7 @@ function ResourcePreview({ title, items, emptyText, tone }) {
 export default function DispatchTodayTab({
   todayBookings,
   pendingBookings,
-  trips = [],
+  todayTrips = [],
   reminders = [],
   payments = [],
   busyVehicles,
@@ -102,23 +98,12 @@ export default function DispatchTodayTab({
   assignedDrivers,
   handleOpenBookings,
   handleOpenScheduleNotes,
-  handleOpenBookingVoucher
+  handleOpenBookingVoucher,
+  handleOpenTripVoucher
 }) {
   const [searchValue, setSearchValue] = useState("");
   const [assignmentFilter, setAssignmentFilter] = useState("all");
   const todayKey = useMemo(() => getDayKey(new Date()), []);
-
-  const todayTrips = useMemo(
-    () =>
-      trips
-        .filter((trip) => {
-          if (!trip.tripDate) return false;
-          if (["completed", "canceled", "cancelled"].includes(trip.status)) return false;
-          return getDayKey(trip.tripDate) === todayKey;
-        })
-        .sort((left, right) => new Date(left.tripDate).getTime() - new Date(right.tripDate).getTime()),
-    [todayKey, trips]
-  );
 
   const dueReminders = useMemo(() => {
     const now = Date.now();
@@ -171,6 +156,25 @@ export default function DispatchTodayTab({
     });
   }, [assignmentFilter, searchValue, todayBookings]);
 
+  const filteredTodayTrips = useMemo(() => {
+    const search = searchValue.trim().toLowerCase();
+    return todayTrips.filter((trip) => {
+      if (!matchesAssignmentFilter({
+        assignedVehicleId: trip.vehicleId,
+        assignedDriverId: trip.driverId
+      }, assignmentFilter)) return false;
+      if (!search) return true;
+      return [
+        trip.title,
+        trip.pickupLocation,
+        trip.dropoffLocation,
+        trip.vehicle?.name,
+        trip.driver?.fullName,
+        ...((trip.bookings ?? []).flatMap((booking) => [booking.customerName, booking.phoneNumber]))
+      ].filter(Boolean).join(" ").toLowerCase().includes(search);
+    });
+  }, [assignmentFilter, searchValue, todayTrips]);
+
   const workToDoCount = pendingBookings.length + dueReminders.length + unpaidPayments.length;
   const activeScheduleCount = todayBookings.length + todayTrips.length;
 
@@ -221,7 +225,7 @@ export default function DispatchTodayTab({
                 Lịch chạy hôm nay
               </h3>
               <p className="mt-2 text-sm text-admin-steel">
-                Xem giờ đi, lộ trình, xe và tài xế của từng đơn đặt xe.
+                Xem giờ đi, thời gian dự kiến kết thúc, xe và tài xế.
               </p>
             </div>
             <button type="button" onClick={handleOpenBookings} className="admin-button-ghost">
@@ -257,6 +261,33 @@ export default function DispatchTodayTab({
           </div>
 
           <div className="mt-6 space-y-3">
+            {filteredTodayTrips.map((trip) => (
+              <article key={trip.id} className="rounded-[1.1rem] border border-slate-200 bg-slate-50/80 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-lg font-extrabold text-admin-ink">{trip.title}</p>
+                      <span className="admin-pill bg-sky-50 text-sky-700">{dispatchTripStatuses[trip.status]}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-semibold text-admin-steel">
+                      {formatDateTime(trip.tripDate)} · {trip.plannedEndAt
+                        ? `Đến ${formatDateTime(trip.plannedEndAt)} (dự kiến)`
+                        : "Chưa đặt giờ kết thúc"}
+                    </p>
+                    <p className="mt-3 text-sm font-semibold leading-6 text-admin-ink">
+                      {trip.pickupLocation || "Chưa có điểm đón"} → {trip.dropoffLocation || "Chưa có điểm trả"}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2 text-sm text-admin-steel">
+                      <span className="rounded-full bg-white px-3 py-1.5 font-semibold">Xe: {trip.vehicle?.name || "Chưa gán"}</span>
+                      <span className="rounded-full bg-white px-3 py-1.5 font-semibold">Tài xế: {trip.driver?.fullName || "Chưa gán"}</span>
+                    </div>
+                  </div>
+                  <button type="button" className="admin-button-ghost !px-4 !py-2" onClick={() => handleOpenTripVoucher(trip)}>
+                    Phiếu chuyến
+                  </button>
+                </div>
+              </article>
+            ))}
             {filteredTodayBookings.map((booking) => (
               <article
                 key={booking.id}
@@ -274,7 +305,7 @@ export default function DispatchTodayTab({
                       </span>
                     </div>
                     <p className="mt-2 text-sm font-semibold text-admin-steel">
-                      {formatDateTime(booking.tripDate)} · {booking.phoneNumber || "Chưa có số điện thoại"}
+                      {formatBookingTripDate(booking)} · {booking.phoneNumber || "Chưa có số điện thoại"}
                     </p>
                     <p className="mt-3 text-sm font-semibold leading-6 text-admin-ink">
                       {booking.pickupLocation || "Chưa có điểm đón"} →{" "}
@@ -301,9 +332,9 @@ export default function DispatchTodayTab({
               </article>
             ))}
 
-            {!filteredTodayBookings.length ? (
+            {!filteredTodayBookings.length && !filteredTodayTrips.length ? (
               <div className="rounded-[1.25rem] border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-admin-steel">
-                Không có đơn đặt xe phù hợp với bộ lọc.
+                Không có đơn đặt xe hoặc chuyến đi phù hợp với bộ lọc.
               </div>
             ) : null}
           </div>
@@ -328,7 +359,7 @@ export default function DispatchTodayTab({
                   {pendingBookings.slice(0, 3).map((booking) => (
                     <div key={booking.id} className="rounded-[0.9rem] bg-amber-50 px-3 py-3">
                       <p className="text-sm font-bold text-admin-ink">{booking.customerName}</p>
-                      <p className="mt-1 text-xs font-semibold text-admin-steel">{formatDateTime(booking.tripDate)}</p>
+                      <p className="mt-1 text-xs font-semibold text-admin-steel">{formatBookingTripDate(booking)}</p>
                     </div>
                   ))}
                   {!pendingBookings.length ? <p className="text-sm text-admin-steel">Không có việc chờ phân công.</p> : null}

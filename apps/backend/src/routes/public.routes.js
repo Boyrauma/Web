@@ -1,5 +1,6 @@
 ﻿import { Router } from "express";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { asyncHandler } from "../middlewares/asyncHandler.js";
@@ -8,7 +9,7 @@ import { publishBookingEvent } from "../services/bookingEvents.js";
 import { sendBookingCreatedTelegramNotification } from "../services/telegramService.js";
 import { createBookingCaptchaChallenge, verifyBookingCaptcha } from "../utils/captcha.js";
 import {
-  validateBookingCooldown,
+  reserveBookingCooldown,
   validateBookingSubmissionTiming
 } from "../utils/bookingProtection.js";
 import {
@@ -81,6 +82,7 @@ const bookingSchema = z.object({
     })
     .refine((value) => Number.isInteger(value) && value > 0 && value <= 200),
   note: z.string().trim().max(2000).optional().nullable(),
+  submissionId: z.uuid().optional(),
   bookingCaptchaToken: z.string().min(1).max(512),
   bookingCaptchaAnswer: z.union([z.string().max(16), z.number()]),
   bookingProofNonce: z.string().regex(/^\d+$/).max(32),
@@ -90,6 +92,31 @@ const bookingSchema = z.object({
 
 function getRequestIp(request) {
   return request.ip ?? request.socket?.remoteAddress ?? "";
+}
+
+function getPublicSubmissionKey(data) {
+  if (!data.submissionId) return null;
+
+  // Verification tokens rotate independently of the booking being retried.
+  return createHash("sha256").update(JSON.stringify([
+    data.submissionId.toLowerCase(),
+    data.customerName,
+    data.phoneNumber,
+    data.pickupLocation,
+    data.dropoffLocation,
+    data.tripDate,
+    data.passengerCount,
+    data.note || null
+  ])).digest("hex");
+}
+
+async function alreadyReceivedBooking(publicSubmissionKey) {
+  if (!publicSubmissionKey) return false;
+
+  return Boolean(await prisma.bookingRequest.findUnique({
+    where: { publicSubmissionKey },
+    select: { id: true }
+  }));
 }
 
 router.get("/site-settings", asyncHandler(async (request, response) => {
@@ -186,6 +213,11 @@ router.post("/booking-requests", bookingRateLimit, asyncHandler(async (request, 
     });
   }
 
+  const publicSubmissionKey = getPublicSubmissionKey(parsed.data);
+  if (await alreadyReceivedBooking(publicSubmissionKey)) {
+    return response.json({ received: true });
+  }
+
   const tripDate = parseTripDate(parsed.data.tripDate);
 
   if (!tripDate) {
@@ -235,7 +267,7 @@ router.post("/booking-requests", bookingRateLimit, asyncHandler(async (request, 
     });
   }
 
-  const cooldownValidation = validateBookingCooldown(request, parsed.data.phoneNumber);
+  const cooldownValidation = reserveBookingCooldown(request, parsed.data.phoneNumber);
 
   if (!cooldownValidation.ok) {
     if (cooldownValidation.retryAfter) {
@@ -248,22 +280,34 @@ router.post("/booking-requests", bookingRateLimit, asyncHandler(async (request, 
     });
   }
 
-  const booking = await prisma.$transaction((tx) => createCustomerBooking(tx, {
-    customerName: parsed.data.customerName,
-    phoneNumber: parsed.data.phoneNumber,
-    pickupLocation: parsed.data.pickupLocation,
-    dropoffLocation: parsed.data.dropoffLocation,
-    passengerCount: parsed.data.passengerCount,
-    note: parsed.data.note ?? null,
-    tripDate
-  }));
+  let booking;
+  try {
+    booking = await prisma.$transaction((tx) => createCustomerBooking(tx, {
+      customerName: parsed.data.customerName,
+      phoneNumber: parsed.data.phoneNumber,
+      pickupLocation: parsed.data.pickupLocation,
+      dropoffLocation: parsed.data.dropoffLocation,
+      passengerCount: parsed.data.passengerCount,
+      note: parsed.data.note ?? null,
+      publicSubmissionKey,
+      tripDate,
+      pickupTimeConfirmed: false
+    }));
+  } catch (error) {
+    cooldownValidation.release();
+    if (error.code === "P2002" && await alreadyReceivedBooking(publicSubmissionKey)) {
+      return response.json({ received: true });
+    }
+    throw error;
+  }
 
   publishBookingEvent("booking.created", booking);
   void sendBookingCreatedTelegramNotification(booking).catch((error) => {
     console.error("[telegram][booking.created]", error.message);
   });
 
-  return response.status(201).json(booking);
+  const { publicSubmissionKey: _key, ...publicBooking } = booking;
+  return response.status(201).json(publicBooking);
 }));
 
 export default router;

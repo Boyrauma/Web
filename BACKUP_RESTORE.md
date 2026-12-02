@@ -185,7 +185,7 @@ sudo systemctl reload nginx
 
 ## 6. Khi update server dang chay
 
-Neu chi thay doi code, khong doi du lieu:
+Để phát hành mã mới và áp dụng các migration đi kèm, cập nhật GitHub trước rồi chạy script trên Ubuntu.
 
 ### Local
 
@@ -198,7 +198,11 @@ git push origin main
 
 ### Ubuntu
 
-Dùng [lệnh cập nhật máy đang chạy trong hướng dẫn Ubuntu](UBUNTU_DEPLOY_NOTE.md#72-tren-ubuntu). Script sao lưu dữ liệu trước khi dựng lại container. Việc dọn ảnh mồ côi chạy riêng khi cần.
+```bash
+cd /opt/nhaxedinhdung && APP_DIR="$PWD" bash scripts/update-prod.sh
+```
+
+Script lấy `origin/main`, sao lưu PostgreSQL, ảnh và `.env`, rồi dựng lại container. Backend tự áp dụng migration khi khởi động. Việc dọn ảnh mồ côi chạy riêng khi cần.
 
 ## 6.1. Backup nhanh tren Ubuntu
 
@@ -219,6 +223,82 @@ Trong do co:
 - `dinhdung_transport.sql`
 - `uploads.tar.gz`
 - `.env`
+
+## 6.2. Khôi phục bản sao lưu Ubuntu trên máy riêng
+
+Dùng mục này cho bản sao lưu tạo bởi `scripts/backup-prod.sh` hoặc `scripts/update-prod.sh`. Chuẩn bị một máy Ubuntu riêng đã cài Docker Compose và có repo ở `/opt/nhaxedinhdung` cùng các volume trống. Chuyển nguyên thư mục sao lưu đã hoàn tất sang máy đó, gồm cả tệp `.env` ẩn. Dùng SQL, ảnh và cấu hình từ cùng một thư mục. Dữ liệu khôi phục phản ánh thời điểm bản sao lưu được tạo.
+
+### Bước 1. Chuẩn bị cấu hình
+
+Thay `THAY_BANG_MOC_SAO_LUU` bằng tên thư mục thực tế. Khối lệnh dừng nếu thiếu tệp hoặc checkout đích đã có `.env`.
+
+```bash
+BACKUP_DIR="/root/backups/nhaxedinhdung/THAY_BANG_MOC_SAO_LUU"
+(
+  set -euo pipefail
+  cd /opt/nhaxedinhdung
+  for file in dinhdung_transport.sql uploads.tar.gz .env; do
+    if [[ ! -s "$BACKUP_DIR/$file" ]]; then
+      printf 'Thiếu hoặc rỗng: %s\n' "$BACKUP_DIR/$file" >&2
+      exit 1
+    fi
+  done
+  if [[ -e .env || -L .env ]]; then
+    printf 'Thư mục đích đã có .env. Hãy kiểm tra cấu hình trước khi tiếp tục.\n' >&2
+    exit 1
+  fi
+  tar -tzf "$BACKUP_DIR/uploads.tar.gz" >/dev/null
+  install -m 600 "$BACKUP_DIR/.env" .env
+)
+```
+
+Mở `.env` trên máy khôi phục để xác nhận `DATABASE_URL` và `DIRECT_DATABASE_URL` đều trỏ tới `postgres:5432/dinhdung_transport` của stack mới. Hai URL cần dùng cùng mật khẩu với `POSTGRES_PASSWORD`. Giữ `.env` trong thư mục riêng và chỉ chia sẻ tên biến khi cần trao đổi về cấu hình.
+
+### Bước 2. Khôi phục ảnh và PostgreSQL
+
+Chạy khối sau trong cùng phiên SSH. PostgreSQL phải sẵn sàng và chưa có bảng trong schema `public`. Bản sao lưu chứa thư mục `uploads/`, được giải nén dưới `/app` để các tệp vào đúng volume `backend_uploads`. SQL được nhập trong một giao dịch và dừng ở lỗi đầu tiên.
+
+```bash
+(
+  set -euo pipefail
+  : "${BACKUP_DIR:?Hãy chạy bước 1 để chọn thư mục sao lưu}"
+  cd /opt/nhaxedinhdung
+  compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+  "${compose[@]}" up -d --wait --wait-timeout 90 postgres
+
+  table_count="$("${compose[@]}" exec -T postgres psql -XAt -v ON_ERROR_STOP=1 \
+    -U postgres -d dinhdung_transport \
+    -c "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'public'")"
+  if [[ "$table_count" != 0 ]]; then
+    printf 'Database đích đã có bảng. Dừng khôi phục.\n' >&2
+    exit 1
+  fi
+
+  "${compose[@]}" run --rm --no-deps --build -T --entrypoint tar backend -xzf - -C /app \
+    < "$BACKUP_DIR/uploads.tar.gz"
+  "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 --single-transaction \
+    -U postgres -d dinhdung_transport -f - < "$BACKUP_DIR/dinhdung_transport.sql"
+)
+```
+
+### Bước 3. Khởi động khi sẵn sàng đưa máy thay thế vào vận hành
+
+Nếu máy cũ còn chạy, dừng ở bước 2 trong thời gian chuẩn bị. Khi chuyển sang máy mới, tắt backend cũ trước khi bật backend mới để tránh gửi trùng nhắc việc Telegram từ dữ liệu đã khôi phục.
+
+```bash
+(
+  set -euo pipefail
+  cd /opt/nhaxedinhdung
+  compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+  "${compose[@]}" up -d --build --wait --wait-timeout 180
+  "${compose[@]}" ps
+  curl -fsS --max-time 5 http://127.0.0.1:8080/ready
+  curl -fsSI --max-time 5 http://127.0.0.1:5173/ >/dev/null
+  curl -fsSI --max-time 5 http://127.0.0.1:5174/admin/ >/dev/null
+)
+```
+
+Các cổng trong khối trên theo cấu hình Ubuntu mặc định. Backend tự chạy migration khi khởi động. Sau khi cấu hình Nginx và HTTPS trên máy mới, mở trang chính, trang chi tiết có ảnh đã tải lên và trang quản trị qua tên miền để kiểm tra.
 
 ## 7. Kiem tra cuoi cung
 

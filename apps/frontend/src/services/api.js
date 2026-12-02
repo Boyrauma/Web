@@ -2,6 +2,7 @@
 const API_BASE_URL = API_URL.replace(/\/api\/?$/, "");
 
 const BOOKING_CAPTCHA_TIMEOUT_MS = 10000;
+const BOOKING_SUBMIT_TIMEOUT_MS = 15_000;
 
 async function readJsonResponse(response) {
   const text = await response.text();
@@ -127,27 +128,43 @@ export async function fetchBookingCaptcha() {
 }
 
 export async function createBookingRequest(payload) {
-  const response = await fetch(`${API_URL}/booking-requests`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(payload)
-  });
-  const data = await readJsonResponse(response);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BOOKING_SUBMIT_TIMEOUT_MS);
+  let response;
+  let data;
+
+  try {
+    response = await fetch(`${API_URL}/booking-requests`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    data = await readJsonResponse(response);
+  } catch (error) {
+    const message = controller.signal.aborted
+      ? "Chưa nhận được xác nhận đặt xe. Bạn có thể bấm Gửi lịch xe để thử lại."
+      : "Không nhận được phản hồi khi gửi lịch xe. Hãy kiểm tra kết nối rồi thử lại.";
+    throw new Error(message, { cause: error });
+  } finally {
+    clearTimeout(timeout);
+  }
 
   if (!response.ok) {
     if (data?.message === "Invalid booking payload") {
       throw new Error("Vui lòng nhập đầy đủ thông tin liên hệ hợp lệ.");
     }
-    if (data?.message === "Xác thực captcha không hợp lệ. Vui lòng thử lại.") {
-      throw new Error(data.message);
-    }
-    if (data?.message === "Xác thực chống bot không hợp lệ. Vui lòng thử lại.") {
-      throw new Error(data.message);
+    if (response.status >= 500 && (!data?.message || data.message === "Internal server error")) {
+      throw new Error("Chưa nhận được xác nhận đặt xe. Bạn có thể bấm Gửi lịch xe để thử lại.");
     }
 
     throw new Error(data?.message ?? "Không thể gửi yêu cầu lúc này.");
+  }
+
+  if (typeof data?.id !== "string" && data?.received !== true) {
+    throw new Error("Chưa nhận được xác nhận đặt xe. Bạn có thể bấm Gửi lịch xe để thử lại.");
   }
 
   return data;

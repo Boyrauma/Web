@@ -50,7 +50,7 @@ export function validateBookingSubmissionTiming(issuedAt) {
   return { ok: true };
 }
 
-export function validateBookingCooldown(request, phoneNumber) {
+export function reserveBookingCooldown(request, phoneNumber) {
   const now = Date.now();
   pruneExpiredEntries(now);
 
@@ -90,5 +90,15 @@ export function validateBookingCooldown(request, phoneNumber) {
     recentPhoneSubmissionStore.set(normalizedPhoneNumber, now);
   }
 
-  return { ok: true };
+  return {
+    ok: true,
+    release() {
+      if (recentIpSubmissionStore.get(ip) === now) {
+        recentIpSubmissionStore.delete(ip);
+      }
+      if (normalizedPhoneNumber && recentPhoneSubmissionStore.get(normalizedPhoneNumber) === now) {
+        recentPhoneSubmissionStore.delete(normalizedPhoneNumber);
+      }
+    }
+  };
 }

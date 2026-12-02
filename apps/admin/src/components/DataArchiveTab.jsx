@@ -68,13 +68,14 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
-function buildPaymentEntries(items = [], storageStatus = "status") {
-  return items.map((payment) => ({
-    id: `payment-${storageStatus}-${payment.id}`,
-    typeLabel: "Tiền xe",
+function buildArchiveEntries(payments) {
+  return payments.map((payment) => ({
+    id: payment.id,
     title: payment.title || "Tiền xe",
-    statusLabel: "DONE",
-    statusTone: "bg-emerald-100 text-emerald-700",
+    statusLabel: payment.paymentStatus === "paid" ? "Đã thu" : "Chưa thu",
+    statusTone: payment.paymentStatus === "paid"
+      ? "bg-emerald-100 text-emerald-700"
+      : "bg-amber-100 text-amber-700",
     vehicleName: payment.vehicle?.name ?? payment.scheduleNote?.vehicle?.name ?? "Chưa có xe",
     customerName:
       payment.customerName ??
@@ -100,20 +101,10 @@ function buildPaymentEntries(items = [], storageStatus = "status") {
     amount: payment.amount ?? null,
     source: payment.bookingRequestId || payment.scheduleNote?.bookingRequestId ? "BK" : "TT",
     bookingCreatedAt: payment.bookingRequest?.createdAt ?? null,
-    storageStatus,
+    archivedManually: Boolean(payment.archivedAt),
     referenceDate:
       payment.tripDate ?? payment.collectedAt ?? payment.archivedAt ?? payment.updatedAt ?? payment.createdAt
   }));
-}
-
-function buildArchiveEntries({ payments, archivedPayments }) {
-  return [
-    ...buildPaymentEntries(
-      payments.filter((payment) => payment.paymentStatus === "paid"),
-      "status"
-    ),
-    ...buildPaymentEntries(archivedPayments, "archived")
-  ];
 }
 
 function exportArchiveItemsToExcel(items) {
@@ -130,7 +121,7 @@ function exportArchiveItemsToExcel(items) {
           <td class="cell">${escapeHtml(formatDateTime(item.bookingCreatedAt))}</td>
           <td class="cell">${escapeHtml(item.pickupLocation)}</td>
           <td class="cell">${escapeHtml(item.dropoffLocation)}</td>
-          <td class="cell">${escapeHtml(item.statusLabel)}</td>
+          <td class="cell">${escapeHtml(item.archivedManually ? `${item.statusLabel} · Đã lưu thủ công` : item.statusLabel)}</td>
           <td class="cell">${escapeHtml(formatCurrency(item.amount))}</td>
           <td class="cell note-cell">${escapeHtml(item.note)}</td>
         </tr>
@@ -163,7 +154,7 @@ function exportArchiveItemsToExcel(items) {
           <table>
             <thead>
               <tr>
-                <th class="report-cell report-title-cell" colspan="12">Báo cáo dữ liệu hoàn tất</th>
+                <th class="report-cell report-title-cell" colspan="12">Báo cáo phiếu thu lưu trữ</th>
               </tr>
               <tr>
                 <th class="report-cell report-subtitle-cell" colspan="12">Ngày xuất: ${escapeHtml(
@@ -206,7 +197,7 @@ function exportArchiveItemsToExcel(items) {
   URL.revokeObjectURL(url);
 }
 
-export default function DataArchiveTab({ payments, archivedPayments }) {
+export default function DataArchiveTab({ payments }) {
   const defaultFilters = {
     timeFilter: "all",
     selectedDate: "",
@@ -223,10 +214,7 @@ export default function DataArchiveTab({ payments, archivedPayments }) {
   const [draftKeyword, setDraftKeyword] = useState(defaultFilters.keyword);
   const [currentPage, setCurrentPage] = useState(1);
 
-  const archiveEntries = useMemo(
-    () => buildArchiveEntries({ payments, archivedPayments }),
-    [archivedPayments, payments]
-  );
+  const archiveEntries = useMemo(() => buildArchiveEntries(payments), [payments]);
 
   const filteredItems = useMemo(() => {
     const search = keyword.trim().toLowerCase();
@@ -330,13 +318,8 @@ export default function DataArchiveTab({ payments, archivedPayments }) {
     <section className="mt-8 space-y-6">
       <div className="admin-card rounded-[1.25rem] p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h3 className="admin-title text-2xl font-extrabold text-admin-ink">Dữ liệu</h3>
-            <p className="mt-2 text-sm text-admin-steel">
-              Chỉ lưu các chuyến đã thu tiền để tra cứu lịch sử hoàn tất.
-            </p>
-          </div>
-          <span className="admin-pill bg-slate-100 text-slate-700">{visibleItems.length} mục dữ liệu</span>
+          <h3 className="admin-title text-2xl font-extrabold text-admin-ink">Phiếu thu lưu trữ</h3>
+          <span className="admin-pill bg-slate-100 text-slate-700">{visibleItems.length} phiếu thu</span>
         </div>
 
         <div className="mt-6 rounded-[1rem] border border-slate-200 bg-slate-50/80 p-4">
@@ -429,8 +412,8 @@ export default function DataArchiveTab({ payments, archivedPayments }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`admin-pill ${getSourceBadgeClass(item.source)}`}>{item.source}</span>
-                        {item.storageStatus === "archived" ? (
-                          <span className="admin-pill bg-slate-200 text-slate-700">Đã lưu</span>
+                        {item.archivedManually ? (
+                          <span className="admin-pill bg-slate-200 text-slate-700">Đã lưu thủ công</span>
                         ) : null}
                         <p className="text-lg font-extrabold text-admin-ink">{item.title}</p>
                       </div>
@@ -487,7 +470,7 @@ export default function DataArchiveTab({ payments, archivedPayments }) {
 
         {groupedItems.length ? null : (
           <div className="admin-card rounded-[1.25rem] border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-admin-steel">
-            Không có dữ liệu đã thu tiền phù hợp với bộ lọc hiện tại.
+            Không có phiếu thu lưu trữ phù hợp với bộ lọc hiện tại.
           </div>
         )}
 
@@ -495,7 +478,7 @@ export default function DataArchiveTab({ payments, archivedPayments }) {
           currentPage={currentPage}
           onPageChange={setCurrentPage}
           totalItems={visibleItems.length}
-          itemLabel="dữ liệu"
+          itemLabel="phiếu thu"
         />
       </div>
     </section>

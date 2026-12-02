@@ -1,34 +1,12 @@
 ﻿import { useEffect, useMemo, useState } from "react";
 import AdminPagination, { PAGE_SIZE, getPageSlice } from "./AdminPagination";
+import { formatVietnamDateTime as formatDateTime, toVietnamDateTimeInputValue as toDateTimeInputValue } from "../utils/dateInput";
 
 const scheduleStatuses = [
   { value: "scheduled", label: "Đã lên lịch" },
   { value: "completed", label: "Hoàn thành" },
   { value: "cancelled", label: "Đã hủy" }
 ];
-
-function formatDateTime(value) {
-  if (!value) return "Chưa có thời gian";
-
-  return new Date(value).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
-
-function toDateTimeInputValue(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
-}
 
 function getStatusClass(status) {
   if (status === "completed") return "bg-sky-100 text-sky-700";

@@ -98,7 +98,14 @@ import {
   getAllowedTabIds
 } from "./utils/adminPermissions";
 import { slugify } from "./utils/slugify";
-import { toExpenseDateInputValue } from "./utils/dateInput";
+import { tripOverlapsDispatchDay } from "./utils/dispatchCalendar";
+import {
+  bookingNeedsPickupTime,
+  getVietnamDayKey,
+  toExpenseDateInputValue,
+  toIsoVietnamDateTime as toIsoDateTimeLocalValue,
+  toVietnamDateTimeInputValue as toDateTimeLocalValue
+} from "./utils/dateInput";
 
 const BookingsTab = lazy(() => import("./components/BookingsTab"));
 const CustomersTab = lazy(() => import("./components/CustomersTab"));
@@ -222,6 +229,7 @@ const adminUserFormInitial = {
 const tripFormInitial = {
   title: "",
   tripDate: "",
+  plannedEndAt: "",
   pickupLocation: "",
   dropoffLocation: "",
   vehicleId: "",
@@ -339,7 +347,7 @@ function getTabDescription(tabId) {
   if (tabId === "reminders") return "Tạo và theo dõi nhắc việc tự động qua Telegram.";
   if (tabId === "schedule-notes") return "Booking đã xác nhận chờ xếp lịch; từ đây có thể tạo chuyến mà không nhập lại thông tin.";
   if (tabId === "vehicle-trip-payments") return "Ghi nhận khoản thu của chuyến và theo dõi tình trạng thanh toán.";
-  if (tabId === "data-archive") return "Lưu trữ chuyến đã hoàn tất để tra cứu theo ngày, xe hoặc khách.";
+  if (tabId === "data-archive") return "Tra cứu phiếu đã thu và phiếu lưu thủ công theo ngày, xe hoặc khách.";
   if (tabId === "vehicle-maintenances") return "Nhật ký thay dầu, bảo dưỡng.";
   if (tabId === "bookings") return "Tiếp nhận yêu cầu, liên hệ khách và xác nhận trước khi xếp lịch.";
   if (tabId === "services") return "Nội dung dịch vụ public.";
@@ -354,26 +362,6 @@ function sortBookingsByCreatedAt(items) {
   );
 }
 
-function toDateTimeLocalValue(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
-}
-
-function toIsoDateTimeLocalValue(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
-}
-
 function toDateInputValue(value) {
   if (!value) return "";
 
@@ -385,25 +373,11 @@ function toDateInputValue(value) {
   return `${year}-${month}-${day}`;
 }
 
-function getDayKey(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function getLocalDayRange(dayKey) {
-  if (!dayKey) return {};
-  const start = new Date(`${dayKey}T00:00:00`);
-  if (Number.isNaN(start.getTime())) return {};
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  return { dateStart: start.toISOString(), dateEnd: end.toISOString() };
+  const dateStart = toIsoDateTimeLocalValue(`${dayKey}T00:00`);
+  if (!dateStart) return {};
+  const dateEnd = new Date(Date.parse(dateStart) + 86400000).toISOString();
+  return { dateStart, dateEnd };
 }
 
 function getDashboardBookingRange() {
@@ -447,6 +421,7 @@ export default function App() {
   const [vehicleTripPayments, setVehicleTripPayments] = useState([]);
   const [focusedPaymentBookingIds, setFocusedPaymentBookingIds] = useState([]);
   const [archivedVehicleTripPayments, setArchivedVehicleTripPayments] = useState([]);
+  const [tripPaymentArchive, setTripPaymentArchive] = useState([]);
   const [tripExpenses, setTripExpenses] = useState([]);
   const [reminders, setReminders] = useState([]);
   const [vehicleMaintenances, setVehicleMaintenances] = useState([]);
@@ -724,14 +699,9 @@ export default function App() {
           break;
         }
         case "data-archive": {
-          const [archivedNoteData, archivedPaymentData, bookingData] = await Promise.all([
-            allowed("schedule_notes.manage") ? fetchScheduleNotes(token, "archived") : [],
-            allowed("payments.manage") ? fetchVehicleTripPayments(token, "archived") : [],
-            allowed("bookings.manage") ? fetchAdminBookings(token) : []
-          ]);
-          setArchivedScheduleNotes(archivedNoteData);
-          setArchivedVehicleTripPayments(archivedPaymentData);
-          setBookings(bookingData);
+          const paymentData = allowed("payments.manage") ? await fetchVehicleTripPayments(token, "storage") : [];
+          if (requestId !== tabLoadRequestRef.current) return;
+          setTripPaymentArchive(paymentData);
           break;
         }
         case "vehicle-maintenances": {
@@ -847,7 +817,7 @@ export default function App() {
       return;
     }
 
-    void loadAdminTabData(activeTab);
+    void loadAdminTabData(activeTab, { force: activeTab === "data-archive" });
   }, [token, activeTab, currentAdmin]);
 
   useEffect(() => {
@@ -1003,28 +973,30 @@ export default function App() {
       ),
     [allVehicleTripPayments]
   );
-  const archivedBookingItems = useMemo(
-    () =>
-      bookings.filter(
-        (booking) => booking.status === "completed" && !scheduleNoteByBookingId.has(booking.id)
-      ),
-    [bookings, scheduleNoteByBookingId]
+  const todayKey = useMemo(() => getVietnamDayKey(new Date()), []);
+  const dispatchTodayTrips = useMemo(
+    () => trips.filter((trip) =>
+      ["draft", "confirmed", "in_progress"].includes(trip.status) && tripOverlapsDispatchDay(trip, todayKey)
+    ).sort((left, right) => Date.parse(left.tripDate) - Date.parse(right.tripDate)),
+    [todayKey, trips]
   );
-  const todayKey = useMemo(() => getDayKey(new Date()), []);
   const dispatchTodayBookings = useMemo(
-    () =>
-      bookings
+    () => {
+      const displayedTripIds = new Set(dispatchTodayTrips.map((trip) => trip.id));
+      return bookings
         .filter((booking) => {
           if (!booking.tripDate) return false;
           if (["completed", "canceled", "cancelled"].includes(booking.status)) return false;
-          return getDayKey(booking.tripDate) === todayKey;
+          if (displayedTripIds.has(booking.tripId)) return false;
+          return getVietnamDayKey(booking.tripDate) === todayKey;
         })
         .sort(
           (left, right) =>
             new Date(left.tripDate ?? left.createdAt ?? 0).getTime() -
             new Date(right.tripDate ?? right.createdAt ?? 0).getTime()
-        ),
-    [bookings, todayKey]
+        );
+    },
+    [bookings, dispatchTodayTrips, todayKey]
   );
   const dispatchPendingBookings = useMemo(
     () =>
@@ -1038,12 +1010,11 @@ export default function App() {
   );
   const dispatchBusyVehicleIds = useMemo(
     () =>
-      new Set(
-        dispatchTodayBookings
-          .map((booking) => booking.assignedVehicleId)
-          .filter(Boolean)
-      ),
-    [dispatchTodayBookings]
+      new Set([
+        ...dispatchTodayBookings.filter((booking) => !bookingNeedsPickupTime(booking)).map((booking) => booking.assignedVehicleId),
+        ...dispatchTodayTrips.filter((trip) => trip.status !== "draft").map((trip) => trip.vehicleId)
+      ].filter(Boolean)),
+    [dispatchTodayBookings, dispatchTodayTrips]
   );
   const dispatchBusyVehicles = useMemo(
     () => vehicles.filter((vehicle) => dispatchBusyVehicleIds.has(vehicle.id)),
@@ -1377,6 +1348,7 @@ export default function App() {
 
     clearToken();
     loadedTabIdsRef.current = new Set();
+    tabLoadRequestRef.current += 1;
     setLoadingTab("");
     setBookingPageLoading(false);
     setCustomerPageLoading(false);
@@ -1393,6 +1365,7 @@ export default function App() {
     setArchivedScheduleNotes([]);
     setVehicleTripPayments([]);
     setArchivedVehicleTripPayments([]);
+    setTripPaymentArchive([]);
     setTripExpenses([]);
     setReminders([]);
     setVehicleMaintenances([]);
@@ -1516,12 +1489,23 @@ export default function App() {
     setPageError("");
 
     try {
+      const pickupDateTime = toIsoDateTimeLocalValue(`${payload.pickupDate}T${payload.pickupTime}`);
+      if (payload.pickupTime && !pickupDateTime) {
+        throw new Error("Hãy nhập ngày và giờ đón hợp lệ theo giờ Việt Nam.");
+      }
+      if (isBookingInScheduleStep(payload.status) && !pickupDateTime) {
+        throw new Error("Hãy chốt ngày và giờ đón trước khi xác nhận đơn.");
+      }
+      const dateFields = payload.pickupFieldsChanged ? {
+        tripDate: pickupDateTime || (payload.pickupDate ? `${payload.pickupDate}T00:00:00.000Z` : null),
+        pickupTimeConfirmed: Boolean(pickupDateTime)
+      } : {};
       const booking = await updateBooking(token, id, {
         customerName: payload.customerName.trim(),
         phoneNumber: payload.phoneNumber.trim(),
         pickupLocation: payload.pickupLocation.trim(),
         dropoffLocation: payload.dropoffLocation.trim(),
-        tripDate: payload.tripDate || "",
+        ...dateFields,
         note: payload.note ?? "",
         internalNote: payload.internalNote ?? "",
         cancelReason: payload.cancelReason ?? "",
@@ -2007,6 +1991,7 @@ export default function App() {
     setTripForm({
       title: trip.title ?? "",
       tripDate: toDateTimeLocalValue(trip.tripDate),
+      plannedEndAt: toDateTimeLocalValue(trip.plannedEndAt),
       pickupLocation: trip.pickupLocation ?? "",
       dropoffLocation: trip.dropoffLocation ?? "",
       vehicleId: trip.vehicleId ?? "",
@@ -2023,9 +2008,15 @@ export default function App() {
     setPageError("");
 
     try {
+      const tripDate = toIsoDateTimeLocalValue(tripForm.tripDate);
+      const plannedEndAt = toIsoDateTimeLocalValue(tripForm.plannedEndAt);
+      if (tripForm.plannedEndAt && (!plannedEndAt || !tripDate || plannedEndAt <= tripDate)) {
+        throw new Error("Giờ kết thúc dự kiến phải sau giờ bắt đầu chuyến.");
+      }
       const payload = {
         title: tripForm.title.trim(),
-        tripDate: toIsoDateTimeLocalValue(tripForm.tripDate),
+        tripDate,
+        plannedEndAt,
         pickupLocation: tripForm.pickupLocation.trim(),
         dropoffLocation: tripForm.dropoffLocation.trim(),
         vehicleId: tripForm.vehicleId || "",
@@ -2065,9 +2056,9 @@ export default function App() {
       in_progress: "completed"
     }[trip.status];
     if (!nextStatus) return;
-    if (trip.status === "draft" && (!trip.vehicleId || !trip.driverId)) {
+    if (trip.status === "draft" && (!trip.tripDate || !trip.plannedEndAt || !trip.vehicleId || !trip.driverId)) {
       handleEditTrip(trip);
-      showToast("error", "Chưa thể xác nhận chuyến", "Hãy chọn đủ xe và tài xế trước.");
+      showToast("error", "Chưa thể xác nhận chuyến", "Nhập giờ bắt đầu, giờ kết thúc dự kiến và chọn đủ xe, tài xế.");
       return;
     }
 
@@ -2075,6 +2066,7 @@ export default function App() {
       await updateTrip(token, trip.id, {
         title: trip.title,
         tripDate: trip.tripDate || "",
+        plannedEndAt: trip.plannedEndAt || "",
         pickupLocation: trip.pickupLocation || "",
         dropoffLocation: trip.dropoffLocation || "",
         vehicleId: trip.vehicleId || "",
@@ -2229,7 +2221,7 @@ export default function App() {
             : current.title,
           customerName: selectedBooking.customerName ?? "",
           phoneNumber: selectedBooking.phoneNumber ?? "",
-          tripDate: toDateTimeLocalValue(selectedBooking.tripDate),
+          tripDate: bookingNeedsPickupTime(selectedBooking) ? "" : toDateTimeLocalValue(selectedBooking.tripDate),
           pickupLocation: selectedBooking.pickupLocation ?? "",
           dropoffLocation: selectedBooking.dropoffLocation ?? "",
           note: selectedBooking.note ?? current.note
@@ -2260,6 +2252,7 @@ export default function App() {
     try {
       const payload = {
         ...scheduleNoteForm,
+        tripDate: toIsoDateTimeLocalValue(scheduleNoteForm.tripDate),
         bookingRequestId: scheduleNoteForm.bookingRequestId || null,
         title:
           scheduleNoteForm.title.trim() ||
@@ -2291,6 +2284,7 @@ export default function App() {
     try {
       await updateScheduleNote(token, id, {
         ...payload,
+        tripDate: toIsoDateTimeLocalValue(payload.tripDate),
         bookingRequestId: payload.bookingRequestId || null,
         title:
           payload.title.trim() ||
@@ -2324,7 +2318,9 @@ export default function App() {
         (customerName.trim() ? `Giữ lịch cho ${customerName.trim()}` : "Ghi chú lịch xe"),
       customerName,
       phoneNumber: overrides.phoneNumber ?? note.phoneNumber ?? note.bookingRequest?.phoneNumber ?? "",
-      tripDate: overrides.tripDate ?? toDateTimeLocalValue(note.tripDate),
+      tripDate: overrides.tripDate !== undefined
+        ? toIsoDateTimeLocalValue(overrides.tripDate)
+        : note.tripDate ?? null,
       pickupLocation:
         overrides.pickupLocation ?? note.pickupLocation ?? note.bookingRequest?.pickupLocation ?? "",
       dropoffLocation:
@@ -2751,7 +2747,7 @@ export default function App() {
         const booking = bookings.find((item) => item.id === value);
         next.targetId = value;
         next.title = booking?.customerName ? `Gọi ${booking.customerName}` : next.title;
-        next.remindAt = booking?.tripDate ? toDateTimeLocalValue(booking.tripDate) : next.remindAt;
+        next.remindAt = booking?.tripDate && !bookingNeedsPickupTime(booking) ? toDateTimeLocalValue(booking.tripDate) : next.remindAt;
         next.vehicleId = booking?.assignedVehicleId ?? next.vehicleId;
         next.driverId = booking?.assignedDriverId ?? next.driverId;
       }
@@ -2824,7 +2820,7 @@ export default function App() {
         targetType: reminderForm.targetType || null,
         targetId: reminderForm.targetId || null,
         title: reminderForm.title.trim(),
-        remindAt: reminderForm.remindAt || "",
+        remindAt: toIsoDateTimeLocalValue(reminderForm.remindAt),
         note: reminderForm.note.trim()
       };
 
@@ -3991,7 +3987,7 @@ export default function App() {
               <DispatchTodayTab
                 todayBookings={dispatchTodayBookings}
                 pendingBookings={dispatchPendingBookings}
-                trips={trips}
+                todayTrips={dispatchTodayTrips}
                 reminders={reminders}
                 payments={vehicleTripPayments}
                 busyVehicles={dispatchBusyVehicles}
@@ -4001,6 +3997,7 @@ export default function App() {
                 handleOpenBookings={openBookingsTab}
                 handleOpenScheduleNotes={openScheduleNotesTab}
                 handleOpenBookingVoucher={handleOpenBookingVoucher}
+                handleOpenTripVoucher={handleOpenTripVoucher}
               />
             ) : null}
             {activeTab === "dispatch-calendar" ? (
@@ -4093,13 +4090,7 @@ export default function App() {
               />
             ) : null}
             {activeTab === "data-archive" ? (
-              <DataArchiveTab
-                  bookings={archivedBookingItems}
-                  notes={scheduleNotes}
-                  archivedNotes={archivedScheduleNotes}
-                  payments={vehicleTripPayments}
-                  archivedPayments={archivedVehicleTripPayments}
-                />
+              <DataArchiveTab payments={tripPaymentArchive} />
             ) : null}
             {activeTab === "vehicle-maintenances" ? (
               <VehicleMaintenancesTab

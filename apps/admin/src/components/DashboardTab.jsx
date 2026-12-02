@@ -1,4 +1,5 @@
 import { getBookingStatusClass, getBookingStatusLabel } from "../utils/bookingStatus";
+import { formatBookingTripDate, getVietnamDayKey } from "../utils/dateInput";
 
 const WEEKDAY_LABELS = ["Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7", "CN"];
 const BOOKING_SCHEDULE_STEP_STATUSES = new Set(["confirmed", "assigned", "scheduled"]);
@@ -36,6 +37,7 @@ function formatDateTime(value) {
   if (!value) return "Chưa có thời gian";
 
   return new Date(value).toLocaleString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
@@ -48,7 +50,7 @@ function buildCalendarMap(scheduleNotes = [], bookings = []) {
 
   for (const note of scheduleNotes) {
     if (!note.tripDate) continue;
-    const key = formatDayKey(new Date(note.tripDate));
+    const key = getVietnamDayKey(note.tripDate);
     map[key] = [
       ...(map[key] ?? []),
       {
@@ -64,13 +66,14 @@ function buildCalendarMap(scheduleNotes = [], bookings = []) {
 
   for (const booking of bookings) {
     if (!booking.tripDate) continue;
-    const key = formatDayKey(new Date(booking.tripDate));
+    const key = getVietnamDayKey(booking.tripDate);
     map[key] = [
       ...(map[key] ?? []),
       {
         id: `booking-${booking.id}`,
         kind: "booking",
         tripDate: booking.tripDate,
+        tripDateLabel: formatBookingTripDate(booking),
         title: booking.customerName || "Đơn mới",
         subtitle: booking.phoneNumber || "Chưa có số điện thoại",
         detail: `${booking.pickupLocation || "Chưa có điểm đón"} - ${booking.dropoffLocation || "Chưa có điểm trả"}`,
@@ -96,9 +99,9 @@ function renderCalendarItem(item) {
         className="rounded-[0.85rem] border border-sky-100 bg-sky-50 px-2.5 py-2 text-xs text-sky-900"
       >
         <p className="font-bold">{item.title}</p>
-        <p className="mt-1 line-clamp-1 text-[11px] font-semibold text-sky-700">Đơn từ website</p>
+        <p className="mt-1 line-clamp-1 text-[11px] font-semibold text-sky-700">Đơn đặt xe</p>
         <p className="mt-1 line-clamp-1 text-[11px]">{item.detail}</p>
-        <p className="mt-1 text-[11px]">{formatDateTime(item.tripDate)}</p>
+        <p className="mt-1 text-[11px]">{item.tripDateLabel}</p>
       </div>
     );
   }
@@ -125,7 +128,7 @@ function buildRecentRequests(bookings = []) {
     .map((booking) => ({
       id: `booking-${booking.id}`,
       title: booking.customerName || "Đơn mới",
-      time: booking.tripDate || booking.createdAt,
+      timeLabel: booking.tripDate ? formatBookingTripDate(booking) : formatDateTime(booking.createdAt),
       updatedAt: booking.updatedAt || booking.createdAt,
       status: getBookingStatusLabel(booking.status),
       statusClass: getBookingStatusClass(booking.status),
@@ -149,7 +152,7 @@ function isSameDay(value, date) {
   const nextDate = new Date(value);
   if (Number.isNaN(nextDate.getTime())) return false;
 
-  return formatDayKey(nextDate) === formatDayKey(date);
+  return getVietnamDayKey(nextDate) === getVietnamDayKey(date);
 }
 
 function isActiveScheduleStatus(status) {
@@ -161,7 +164,7 @@ function countTodayScheduleItems(scheduleNotes = [], bookings = [], today = new 
     scheduleNotes.map((note) => note.bookingRequestId).filter(Boolean)
   );
   const scheduleCount = scheduleNotes.filter(
-    (note) => isSameDay(note.tripDate, today) && isActiveScheduleStatus(note.status)
+    (note) => isSameDay(note.tripDate, today) && isActiveScheduleStatus(note.status) && !note.bookingRequest?.tripId
   ).length;
   const bookingCount = bookings.filter(
     (booking) =>
@@ -389,7 +392,7 @@ export default function DashboardTab({
                         {item.title}
                       </p>
                       <p className="mt-1 text-sm text-admin-steel">
-                        {item.time ? formatDateTime(item.time) : "Chưa có thời gian"}
+                        {item.timeLabel}
                       </p>
                     </div>
                     <span className={`admin-pill shrink-0 self-start ${item.statusClass}`}>

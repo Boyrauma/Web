@@ -142,7 +142,17 @@ export async function ensureAutomaticReminders() {
         },
         status: {
           in: ["new", "called_back", "confirmed", "assigned", "scheduled"]
-        }
+        },
+        OR: [
+          { pickupTimeConfirmed: true },
+          {
+            pickupTimeConfirmed: null,
+            status: { in: ["confirmed", "assigned", "scheduled"] },
+            scheduleNotes: {
+              some: { status: "scheduled", archivedAt: null, tripDate: { not: null } }
+            }
+          }
+        ]
       }
     }),
     prisma.trip.findMany({

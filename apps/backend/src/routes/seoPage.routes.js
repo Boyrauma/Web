@@ -2,19 +2,11 @@ import { Router } from "express";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { resolvePublicBaseUrl } from "../utils/publicBaseUrl.js";
+import { escapeHtml, fillReactRoot, renderHomePageContent, renderVehiclePageContent } from "../utils/seoPageContent.js";
 import { ensureDefaultSiteSettings, PUBLIC_SITE_SETTING_KEYS } from "../utils/siteSettings.js";
 
 const router = Router();
 const HTML_CACHE_CONTROL = "no-cache, must-revalidate";
-
-function escapeHtmlAttribute(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -26,17 +18,17 @@ function escapeJsonForHtml(value) {
 
 function replaceOrInsertHeadTag(html, pattern, replacement) {
   if (pattern.test(html)) {
-    return html.replace(pattern, replacement);
+    return html.replace(pattern, () => replacement);
   }
 
-  return html.replace("</head>", `    ${replacement}\n  </head>`);
+  return html.replace("</head>", () => `    ${replacement}\n  </head>`);
 }
 
 function setTitle(html, title) {
   return replaceOrInsertHeadTag(
     html,
     /<title(?:\s[^>]*)?>[\s\S]*?<\/title>/i,
-    `<title>${escapeHtmlAttribute(title)}</title>`
+    `<title>${escapeHtml(title)}</title>`
   );
 }
 
@@ -46,7 +38,7 @@ function setMeta(html, attribute, key, content) {
     `<meta\\b(?=[^>]*\\b${attribute}=["']${escapedKey}["'])[^>]*\\/?>(?:</meta>)?`,
     "i"
   );
-  const replacement = `<meta ${attribute}="${escapeHtmlAttribute(key)}" content="${escapeHtmlAttribute(content)}" />`;
+  const replacement = `<meta ${attribute}="${escapeHtml(key)}" content="${escapeHtml(content)}" />`;
 
   return replaceOrInsertHeadTag(html, pattern, replacement);
 }
@@ -54,7 +46,7 @@ function setMeta(html, attribute, key, content) {
 function setCanonical(html, canonicalUrl) {
   const pattern = /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*\/?>(?:<\/link>)?/i;
   const siteOrigin = new URL(canonicalUrl).origin;
-  const replacement = `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}" data-site-origin="${escapeHtmlAttribute(siteOrigin)}" />`;
+  const replacement = `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" data-site-origin="${escapeHtml(siteOrigin)}" />`;
 
   return replaceOrInsertHeadTag(html, pattern, replacement);
 }
@@ -72,7 +64,7 @@ function setHeroImagePreload(html, imageUrl) {
   }
 
   const pattern = /<link\b(?=[^>]*\bdata-home-hero-preload=["']true["'])[^>]*\/?>(?:<\/link>)?/i;
-  const replacement = `<link rel="preload" as="image" href="${escapeHtmlAttribute(imageUrl)}" fetchpriority="high" data-home-hero-preload="true" />`;
+  const replacement = `<link rel="preload" as="image" href="${escapeHtml(imageUrl)}" fetchpriority="high" data-home-hero-preload="true" />`;
 
   return replaceOrInsertHeadTag(html, pattern, replacement);
 }
@@ -193,7 +185,7 @@ function renderHomeHtml({ template, settings, baseUrl }) {
   html = setCanonical(html, canonicalUrl);
   html = setHeroImagePreload(html, settings.hero_background_url);
 
-  return setStructuredData(html, schema);
+  return fillReactRoot(setStructuredData(html, schema), renderHomePageContent(settings, baseUrl));
 }
 
 function renderVehicleHtml({ template, vehicle, requestedSlug, settings, baseUrl, isNotFound }) {
@@ -274,7 +266,7 @@ function renderVehicleHtml({ template, vehicle, requestedSlug, settings, baseUrl
   html = setMeta(html, "name", "twitter:image:alt", isNotFound ? siteName : vehicle.name);
   html = setCanonical(html, canonicalUrl);
 
-  return setStructuredData(html, schema);
+  return fillReactRoot(setStructuredData(html, schema), renderVehiclePageContent(vehicle, settings));
 }
 
 router.get("/home", async (request, response, next) => {

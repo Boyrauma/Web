@@ -3,6 +3,7 @@ import {
   formatExportDateTime,
   openPrintDocument
 } from "../utils/documentExport";
+import { formatBookingTripDate, formatVietnamDateTime } from "../utils/dateInput";
 
 function formatRoute(item) {
   return `${item.pickupLocation || "Chưa có điểm đón"} → ${item.dropoffLocation || "Chưa có điểm trả"}`;
@@ -16,7 +17,9 @@ function getVoucherData(voucher) {
     return {
       title: item.title || "Phiếu điều xe",
       code: item.id,
-      date: item.tripDate,
+      timeLabel: item.plannedEndAt
+        ? `${formatVietnamDateTime(item.tripDate)} đến ${formatVietnamDateTime(item.plannedEndAt)} (dự kiến)`
+        : formatVietnamDateTime(item.tripDate),
       customerName: (item.bookings ?? []).map((booking) => booking.customerName).join(", ") || "Chưa gắn booking",
       phoneNumber: (item.bookings ?? []).map((booking) => booking.phoneNumber).filter(Boolean).join(", ") || "Chưa có số điện thoại",
       route: formatRoute(item),
@@ -32,7 +35,7 @@ function getVoucherData(voucher) {
   return {
     title: `Phiếu xác nhận chuyến - ${item.customerName || "Khách hàng"}`,
     code: item.id,
-    date: item.tripDate,
+    timeLabel: formatBookingTripDate(item),
     customerName: item.customerName || "Chưa có tên khách",
     phoneNumber: item.phoneNumber || "Chưa có số điện thoại",
     route: formatRoute(item),
@@ -70,7 +73,7 @@ function buildPrintHtml(data) {
     <div class="grid">
       <div class="box">
         <p class="label">Thời gian chạy</p>
-        <p class="value">${escapeHtml(formatExportDateTime(data.date))}</p>
+        <p class="value">${escapeHtml(data.timeLabel)}</p>
       </div>
       <div class="box">
         <p class="label">Trạng thái</p>
@@ -120,7 +123,7 @@ function buildCopyText(data) {
   return [
     `PHIẾU ĐIỀU XE - NHÀ XE ĐỊNH DUNG`,
     `Mã phiếu: ${data.code}`,
-    `Thời gian: ${formatExportDateTime(data.date)}`,
+    `Thời gian: ${data.timeLabel}`,
     `Khách hàng: ${data.customerName}`,
     `Số điện thoại: ${data.phoneNumber}`,
     `Lộ trình: ${data.route}`,
@@ -182,7 +185,7 @@ export default function DispatchVoucherModal({ voucher, onClose }) {
                 Thời gian
               </p>
               <p className="mt-2 text-sm font-extrabold text-admin-ink">
-                {formatExportDateTime(data.date)}
+                {data.timeLabel}
               </p>
             </div>
             <div className="rounded-[1rem] bg-slate-50 px-4 py-4">

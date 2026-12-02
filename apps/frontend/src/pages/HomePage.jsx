@@ -22,6 +22,18 @@ import {
   resolveAssetUrl
 } from "../services/api";
 
+function createBookingSubmissionId() {
+  const browserCrypto = window.crypto;
+  if (typeof browserCrypto?.randomUUID === "function") return browserCrypto.randomUUID();
+  if (typeof browserCrypto?.getRandomValues !== "function") return undefined;
+
+  const bytes = browserCrypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 async function sha256Hex(input) {
   if (!window.crypto?.subtle) {
     throw new Error("Trình duyệt không hỗ trợ xác thực nâng cao.");
@@ -134,6 +146,8 @@ export default function HomePage() {
   const bookingHref = `/${search}#booking`;
   const bookingSectionRef = useRef(null);
   const showcasePanelRef = useRef(null);
+  const bookingSubmissionRef = useRef(null);
+  const bookingInFlightRef = useRef(false);
   const [siteSettings, setSiteSettings] = useState([]);
   const [services, setServices] = useState([]);
   const [vehicleCategories, setVehicleCategories] = useState([]);
@@ -679,6 +693,8 @@ export default function HomePage() {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (bookingInFlightRef.current) return;
+
     const validationError = validateBookingForm(formData);
 
     if (validationError) {
@@ -686,23 +702,35 @@ export default function HomePage() {
       return;
     }
 
+    const bookingDetails = {
+      customerName: formData.customerName.trim(),
+      phoneNumber: formData.phoneNumber.trim(),
+      tripDate: formData.tripDate,
+      passengerCount: Number(formData.passengerCount),
+      pickupLocation: formData.pickupLocation.trim(),
+      dropoffLocation: formData.dropoffLocation.trim(),
+      note: bookingNote
+    };
+    const detailsKey = JSON.stringify(bookingDetails);
+    bookingInFlightRef.current = true;
     setSubmitState({ loading: true, message: "", error: "" });
 
     try {
+      // Verification tokens change on retry. The request ID follows only the trip details.
+      if (bookingSubmissionRef.current?.detailsKey !== detailsKey) {
+        bookingSubmissionRef.current = { detailsKey, id: createBookingSubmissionId() };
+      }
+
       await createBookingRequest({
-        customerName: formData.customerName.trim(),
-        phoneNumber: formData.phoneNumber.trim(),
-        tripDate: formData.tripDate,
-        passengerCount: formData.passengerCount.trim(),
-        pickupLocation: formData.pickupLocation.trim(),
-        dropoffLocation: formData.dropoffLocation.trim(),
-        note: bookingNote,
+        ...bookingDetails,
+        submissionId: bookingSubmissionRef.current.id,
         bookingCaptchaToken: captchaState.token,
         bookingCaptchaAnswer: formData.captchaAnswer.trim(),
         bookingProofNonce: captchaState.proofNonce,
         turnstileToken: turnstileState.token,
         website: formData.website
       });
+      bookingSubmissionRef.current = null;
       setSubmitState({
         loading: false,
         message: "Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.",
@@ -720,7 +748,6 @@ export default function HomePage() {
         captchaAnswer: "",
         website: ""
       }));
-      await refreshCaptcha();
     } catch (error) {
       setSubmitState({
         loading: false,
@@ -731,8 +758,10 @@ export default function HomePage() {
         ...current,
         captchaAnswer: ""
       }));
-      await refreshCaptcha();
+    } finally {
+      bookingInFlightRef.current = false;
     }
+    await refreshCaptcha();
   }
 
   return (

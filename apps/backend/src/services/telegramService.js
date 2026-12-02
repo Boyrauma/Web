@@ -52,7 +52,7 @@ function parseChatIds(value) {
   ];
 }
 
-function formatDate(value) {
+function formatDate(value, dateOnly = false) {
   if (!value) return "Chưa cung cấp";
 
   const date = new Date(value);
@@ -62,9 +62,19 @@ function formatDate(value) {
   }
 
   return date.toLocaleString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
     dateStyle: "short",
-    timeStyle: "short"
+    ...(dateOnly ? {} : { timeStyle: "short" })
   });
+}
+
+function formatBookingTripDate(booking) {
+  const dateOnly = booking.pickupTimeConfirmed === false ||
+    (booking.pickupTimeConfirmed == null && !booking.tripId &&
+      ["new", "contacted", "called_back"].includes(booking.status));
+  return booking.tripDate && dateOnly
+    ? `${formatDate(booking.tripDate, true)} · Chưa chốt giờ`
+    : formatDate(booking.tripDate);
 }
 
 function escapeHtml(value) {
@@ -348,7 +358,7 @@ function buildBookingCreatedMessage(booking, config) {
     `<b>Khách hàng:</b> ${formatValue(booking.customerName, "Không rõ")}`,
     `<b>Số điện thoại:</b> ${formatValue(booking.phoneNumber, "Không rõ")}`,
     `<b>Lộ trình:</b> ${formatRoute(booking)}`,
-    `<b>Ngày đi:</b> ${escapeHtml(formatDate(booking.tripDate))}`,
+    `<b>Ngày đi:</b> ${escapeHtml(formatBookingTripDate(booking))}`,
     `<b>Số người:</b> ${formatValue(booking.passengerCount, "Chưa cung cấp")}`,
     `<b>Ghi chú:</b> ${formatValue(booking.note, "Không có")}`,
     `<b>Thời gian tạo:</b> ${escapeHtml(formatDate(booking.createdAt))}`
@@ -363,7 +373,7 @@ function buildBookingUpdatedMessage(booking, config) {
     `<b>Số điện thoại:</b> ${formatValue(booking.phoneNumber, "Không rõ")}`,
     `<b>Trạng thái:</b> ${escapeHtml(formatBookingStatus(booking.status))}`,
     `<b>Lộ trình:</b> ${formatRoute(booking)}`,
-    `<b>Ngày đi:</b> ${escapeHtml(formatDate(booking.tripDate))}`,
+    `<b>Ngày đi:</b> ${escapeHtml(formatBookingTripDate(booking))}`,
     `<b>Cập nhật lúc:</b> ${escapeHtml(formatDate(booking.updatedAt ?? new Date()))}`
   ].join("\n");
 }
@@ -375,7 +385,7 @@ function buildBookingDeletedMessage(booking, config) {
     `<b>Khách hàng:</b> ${formatValue(booking.customerName, "Không rõ")}`,
     `<b>Số điện thoại:</b> ${formatValue(booking.phoneNumber, "Không rõ")}`,
     `<b>Lộ trình:</b> ${formatRoute(booking)}`,
-    `<b>Ngày đi:</b> ${escapeHtml(formatDate(booking.tripDate))}`,
+    `<b>Ngày đi:</b> ${escapeHtml(formatBookingTripDate(booking))}`,
     `<b>Trạng thái trước khi xóa:</b> ${escapeHtml(formatBookingStatus(booking.status))}`,
     `<b>Thời gian xóa:</b> ${escapeHtml(formatDate(new Date()))}`
   ].join("\n");

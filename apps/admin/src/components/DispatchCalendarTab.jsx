@@ -1,5 +1,13 @@
 import { useMemo, useState } from "react";
 import { getBookingStatusClass, getBookingStatusLabel } from "../utils/bookingStatus";
+import { bookingNeedsPickupTime, formatVietnamDateTime, getVietnamDayKey } from "../utils/dateInput";
+import {
+  buildDispatchConflicts,
+  deduplicateDispatchEvents,
+  dispatchRangesOverlap,
+  getDispatchDayWindow,
+  getDispatchEventRange
+} from "../utils/dispatchCalendar";
 
 const viewModeOptions = [
   { value: "day", label: "Theo ngày" },
@@ -20,33 +28,11 @@ const scheduleStatusLabels = {
   cancelled: "Hủy"
 };
 
-const CONFLICT_WINDOW_MINUTES = 180;
-
-function toDateInputValue(value) {
-  const date = value ? new Date(value) : new Date();
-  if (Number.isNaN(date.getTime())) return toDateInputValue(new Date());
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function getDayKey(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function formatDayLabel(value, { short = false } = {}) {
   if (!value) return "Chưa có ngày";
 
   return new Date(value).toLocaleDateString("vi-VN", {
+    timeZone: "UTC",
     weekday: short ? "short" : "long",
     day: "2-digit",
     month: "2-digit"
@@ -57,23 +43,33 @@ function formatTime(value) {
   if (!value) return "--:--";
 
   return new Date(value).toLocaleTimeString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
     hour: "2-digit",
     minute: "2-digit"
   });
 }
 
+function formatEventTime(event, includeDate = false) {
+  if (event.pickupTimePending) return "Chưa chốt giờ";
+  const endingDay = getVietnamDayKey(event.plannedEndAt);
+  const hasEnd = Boolean(endingDay) && Date.parse(event.plannedEndAt) > Date.parse(event.date);
+  const format = includeDate || (hasEnd && getVietnamDayKey(event.date) !== endingDay)
+    ? formatVietnamDateTime
+    : formatTime;
+  const startLabel = format(event.date);
+  return hasEnd ? `${startLabel} → ${format(event.plannedEndAt)}` : startLabel;
+}
+
 function addDays(date, amount) {
   const nextDate = new Date(date);
-  nextDate.setDate(nextDate.getDate() + amount);
-  nextDate.setHours(0, 0, 0, 0);
+  nextDate.setUTCDate(nextDate.getUTCDate() + amount);
   return nextDate;
 }
 
 function getWeekStart(date) {
   const nextDate = new Date(date);
-  const weekday = (nextDate.getDay() + 6) % 7;
-  nextDate.setDate(nextDate.getDate() - weekday);
-  nextDate.setHours(0, 0, 0, 0);
+  const weekday = (nextDate.getUTCDay() + 6) % 7;
+  nextDate.setUTCDate(nextDate.getUTCDate() - weekday);
   return nextDate;
 }
 
@@ -121,7 +117,9 @@ function getEventStatusClass(event) {
   return "bg-amber-100 text-amber-700";
 }
 
-function buildCalendarEvents({ bookings, trips, scheduleNotes }) {
+function buildCalendarEvents({ bookings, trips, scheduleNotes, drivers }) {
+  const bookingsById = new Map(bookings.map((booking) => [booking.id, booking]));
+  const driversById = new Map(drivers.map((driver) => [driver.id, driver.fullName]));
   const bookingEvents = bookings
     .filter((booking) => booking.tripDate)
     .map((booking) => ({
@@ -129,12 +127,13 @@ function buildCalendarEvents({ bookings, trips, scheduleNotes }) {
       kind: "booking",
       sourceId: booking.id,
       bookingRequestId: booking.id,
-      sourceLabel: "Booking",
-      title: booking.customerName || "Booking",
+      tripId: booking.tripId,
+      sourceLabel: "Đơn đặt xe",
+      title: booking.customerName || "Đơn đặt xe",
       customerName: booking.customerName,
       phoneNumber: booking.phoneNumber,
       date: booking.tripDate,
-      dateKey: getDayKey(booking.tripDate),
+      pickupTimePending: bookingNeedsPickupTime(booking),
       vehicleId: booking.assignedVehicleId ?? "",
       vehicleName: booking.assignedVehicle?.name ?? "Chưa gán xe",
       driverId: booking.assignedDriverId ?? "",
@@ -153,47 +152,53 @@ function buildCalendarEvents({ bookings, trips, scheduleNotes }) {
       id: `trip-${trip.id}`,
       kind: "trip",
       sourceId: trip.id,
-      bookingRequestId: "",
+      bookingRequestIds: (trip.bookings ?? []).map((booking) => booking.id),
       sourceLabel: "Chuyến",
       title: trip.title || "Chuyến đi",
       customerName: (trip.bookings ?? []).map((booking) => booking.customerName).filter(Boolean).join(", "),
-      phoneNumber: "",
+      phoneNumber: (trip.bookings ?? []).map((booking) => booking.phoneNumber).filter(Boolean).join(", "),
       date: trip.tripDate,
-      dateKey: getDayKey(trip.tripDate),
+      plannedEndAt: trip.plannedEndAt,
       vehicleId: trip.vehicleId ?? "",
       vehicleName: trip.vehicle?.name ?? "Chưa gán xe",
       driverId: trip.driverId ?? "",
       driverName: trip.driver?.fullName ?? "Chưa gán tài xế",
       route: `${trip.pickupLocation || "Chưa có điểm đón"} - ${trip.dropoffLocation || "Chưa có điểm trả"}`,
       status: trip.status,
-      note: trip.note || `${trip.bookings?.length ?? 0} booking`,
+      note: trip.note || `${trip.bookings?.length ?? 0} đơn đặt xe`,
       missingAssignment: !trip.vehicleId || !trip.driverId
     }));
 
   const scheduleEvents = scheduleNotes
     .filter((note) => note.tripDate)
-    .map((note) => ({
-      id: `schedule-${note.id}`,
-      kind: "schedule",
-      sourceId: note.id,
-      bookingRequestId: note.bookingRequestId ?? "",
-      sourceLabel: "Lịch xe",
-      title: note.title || note.customerName || note.bookingRequest?.customerName || "Lịch xe",
-      customerName: note.customerName || note.bookingRequest?.customerName || "",
-      phoneNumber: note.phoneNumber || note.bookingRequest?.phoneNumber || "",
-      date: note.tripDate,
-      dateKey: getDayKey(note.tripDate),
-      vehicleId: note.vehicleId ?? "",
-      vehicleName: note.vehicle?.name ?? "Chưa gán xe",
-      driverId: "",
-      driverName: "Chưa gán tài xế",
-      route: `${note.pickupLocation || note.bookingRequest?.pickupLocation || "Chưa có điểm đón"} - ${
-        note.dropoffLocation || note.bookingRequest?.dropoffLocation || "Chưa có điểm trả"
-      }`,
-      status: note.status,
-      note: note.note || "",
-      missingAssignment: !note.vehicleId
-    }));
+    .map((note) => {
+      const booking = bookingsById.get(note.bookingRequestId) ?? note.bookingRequest;
+      const driverId = booking?.assignedDriverId ?? "";
+
+      return {
+        id: `schedule-${note.id}`,
+        kind: "schedule",
+        sourceId: note.id,
+        bookingRequestId: note.bookingRequestId,
+        tripId: booking?.tripId,
+        archived: Boolean(note.archivedAt),
+        sourceLabel: "Lịch xe",
+        title: note.title || note.customerName || booking?.customerName || "Lịch xe",
+        customerName: note.customerName || booking?.customerName || "",
+        phoneNumber: note.phoneNumber || booking?.phoneNumber || "",
+        date: note.tripDate,
+        vehicleId: note.vehicleId ?? "",
+        vehicleName: note.vehicle?.name ?? "Chưa gán xe",
+        driverId,
+        driverName: booking?.assignedDriver?.fullName || driversById.get(driverId) || "Chưa gán tài xế",
+        route: `${note.pickupLocation || booking?.pickupLocation || "Chưa có điểm đón"} - ${
+          note.dropoffLocation || booking?.dropoffLocation || "Chưa có điểm trả"
+        }`,
+        status: note.status,
+        note: note.note || "",
+        missingAssignment: !note.vehicleId || Boolean(note.bookingRequestId && !driverId)
+      };
+    });
 
   return [...bookingEvents, ...tripEvents, ...scheduleEvents].sort(
     (left, right) => new Date(left.date).getTime() - new Date(right.date).getTime()
@@ -212,75 +217,13 @@ function matchesResourceFilter(event, resourceFilter) {
   return true;
 }
 
-function getEventTimestamp(event) {
-  const timestamp = new Date(event.date).getTime();
-  return Number.isNaN(timestamp) ? null : timestamp;
-}
-
-function isConflictRelevant(event) {
-  return !["completed", "canceled", "cancelled"].includes(event.status);
-}
-
-function isSameWorkflowEvent(left, right) {
-  return Boolean(left.bookingRequestId && left.bookingRequestId === right.bookingRequestId);
-}
-
-function buildConflicts(events, keyName, labelName) {
-  const groups = new Map();
-
-  for (const event of events.filter(isConflictRelevant)) {
-    const key = event[keyName];
-    if (!key) continue;
-    const groupKey = `${event.dateKey}-${key}`;
-    groups.set(groupKey, [...(groups.get(groupKey) ?? []), event]);
-  }
-
-  return [...groups.values()]
-    .map((items) => {
-      const sortedItems = [...items].sort(
-        (left, right) => (getEventTimestamp(left) ?? 0) - (getEventTimestamp(right) ?? 0)
-      );
-      const conflictIds = new Set();
-
-      for (let index = 0; index < sortedItems.length; index += 1) {
-        for (let nextIndex = index + 1; nextIndex < sortedItems.length; nextIndex += 1) {
-          const left = sortedItems[index];
-          const right = sortedItems[nextIndex];
-          const leftTimestamp = getEventTimestamp(left);
-          const rightTimestamp = getEventTimestamp(right);
-          if (leftTimestamp === null || rightTimestamp === null) continue;
-          if (isSameWorkflowEvent(left, right)) continue;
-
-          const diffMinutes = Math.abs(rightTimestamp - leftTimestamp) / 60000;
-          if (diffMinutes <= CONFLICT_WINDOW_MINUTES) {
-            conflictIds.add(left.id);
-            conflictIds.add(right.id);
-          }
-        }
-      }
-
-      const conflictItems = sortedItems.filter((item) => conflictIds.has(item.id));
-      if (conflictItems.length < 2) return null;
-
-      return {
-        id: `${items[0].dateKey}-${items[0][keyName]}`,
-        label: items[0][labelName],
-        dateKey: items[0].dateKey,
-        count: conflictItems.length,
-        items: conflictItems,
-        windowMinutes: CONFLICT_WINDOW_MINUTES
-      };
-    })
-    .filter(Boolean);
-}
-
 function CalendarEventCard({ event, compact = false }) {
   return (
     <article className={`rounded-[1rem] border px-4 py-3 ${getEventTone(event)}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-[0.14em] text-admin-steel">
-            {event.sourceLabel} · {formatTime(event.date)}
+            {event.sourceLabel} · {formatEventTime(event)}
           </p>
           <h4 className="mt-1 line-clamp-2 text-sm font-extrabold text-admin-ink">
             {event.title}
@@ -315,6 +258,39 @@ function CalendarEventCard({ event, compact = false }) {
   );
 }
 
+function ConflictSummary({ conflicts }) {
+  return (
+    <div className="admin-card rounded-[1.25rem] p-6">
+      <h3 className="admin-title text-xl font-extrabold text-admin-ink">Cần kiểm tra</h3>
+      <div className="mt-4 space-y-3">
+        {conflicts.map((conflict) => (
+          <div key={conflict.id} className="rounded-[1rem] border border-amber-200 bg-amber-50 px-4 py-3">
+            <p className="font-extrabold text-admin-ink">{conflict.label}</p>
+            <p className="mt-1 text-sm font-semibold text-amber-800">
+              {conflict.items.length} chuyến bị trùng thời gian.
+            </p>
+            <div className="mt-3 space-y-2">
+              {conflict.items.map((item) => (
+                <p
+                  key={item.id}
+                  className="rounded-[0.8rem] bg-white/75 px-3 py-2 text-xs font-bold text-admin-ink"
+                >
+                  {formatEventTime(item, true)} · {item.title}
+                </p>
+              ))}
+            </div>
+          </div>
+        ))}
+        {!conflicts.length ? (
+          <p className="rounded-[1rem] border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm font-semibold text-admin-steel">
+            Chưa phát hiện trùng xe hoặc tài xế trong khung xem.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export default function DispatchCalendarTab({
   bookings,
   trips,
@@ -326,23 +302,35 @@ export default function DispatchCalendarTab({
   handleOpenTrips
 }) {
   const [viewMode, setViewMode] = useState("week");
-  const [selectedDate, setSelectedDate] = useState(() => toDateInputValue(new Date()));
+  const [selectedDate, setSelectedDate] = useState(() => getVietnamDayKey(new Date()));
   const [resourceFilter, setResourceFilter] = useState("all");
   const [searchValue, setSearchValue] = useState("");
 
-  const baseDate = useMemo(() => new Date(`${selectedDate}T00:00:00`), [selectedDate]);
+  const baseDate = useMemo(() => new Date(`${selectedDate}T00:00:00Z`), [selectedDate]);
   const visibleDates = useMemo(() => getDateRange(baseDate, viewMode), [baseDate, viewMode]);
-  const visibleDateKeys = useMemo(() => new Set(visibleDates.map(getDayKey)), [visibleDates]);
+  const dayWindows = useMemo(() => visibleDates.map((date) => {
+    const key = date.toISOString().slice(0, 10);
+    return { key, range: getDispatchDayWindow(key) };
+  }), [visibleDates]);
+  const calendarWindow = useMemo(() => ({
+    start: dayWindows[0].range.start,
+    end: dayWindows.at(-1).range.end
+  }), [dayWindows]);
   const allEvents = useMemo(
-    () => buildCalendarEvents({ bookings, trips, scheduleNotes }),
-    [bookings, scheduleNotes, trips]
+    () => buildCalendarEvents({ bookings, trips, scheduleNotes, drivers }),
+    [bookings, drivers, scheduleNotes, trips]
+  );
+  const periodEvents = useMemo(
+    () => deduplicateDispatchEvents(allEvents.filter((event) =>
+      dispatchRangesOverlap(getDispatchEventRange(event), calendarWindow)
+    )),
+    [allEvents, calendarWindow]
   );
 
   const filteredEvents = useMemo(() => {
     const search = searchValue.trim().toLowerCase();
 
-    return allEvents.filter((event) => {
-      if (!visibleDateKeys.has(event.dateKey)) return false;
+    return periodEvents.filter((event) => {
       if (!matchesResourceFilter(event, resourceFilter)) return false;
 
       if (!search) return true;
@@ -363,28 +351,18 @@ export default function DispatchCalendarTab({
 
       return haystack.includes(search);
     });
-  }, [allEvents, resourceFilter, searchValue, visibleDateKeys]);
+  }, [periodEvents, resourceFilter, searchValue]);
 
-  const eventsByDay = useMemo(() => {
-    const map = new Map(visibleDates.map((date) => [getDayKey(date), []]));
-    for (const event of filteredEvents) {
-      map.set(event.dateKey, [...(map.get(event.dateKey) ?? []), event]);
-    }
-    return map;
-  }, [filteredEvents, visibleDates]);
+  const eventsByDay = useMemo(() => new Map(dayWindows.map(({ key, range }) => [
+    key,
+    filteredEvents.filter((event) => dispatchRangesOverlap(getDispatchEventRange(event), range))
+  ])), [dayWindows, filteredEvents]);
 
-  const selectedDayEvents = useMemo(
-    () => filteredEvents.filter((event) => event.dateKey === getDayKey(baseDate)),
-    [baseDate, filteredEvents]
-  );
+  const selectedDayEvents = eventsByDay.get(selectedDate) ?? [];
 
-  const vehicleConflicts = useMemo(
-    () => buildConflicts(filteredEvents, "vehicleId", "vehicleName"),
-    [filteredEvents]
-  );
-  const driverConflicts = useMemo(
-    () => buildConflicts(filteredEvents, "driverId", "driverName"),
-    [filteredEvents]
+  const conflicts = useMemo(
+    () => buildDispatchConflicts(periodEvents, calendarWindow, new Set(filteredEvents.map((event) => event.id))),
+    [calendarWindow, filteredEvents, periodEvents]
   );
 
   const busyVehicleCount = useMemo(
@@ -418,7 +396,7 @@ export default function DispatchCalendarTab({
 
   function moveRange(direction) {
     const amount = viewMode === "week" ? 7 : 1;
-    setSelectedDate(toDateInputValue(addDays(baseDate, direction * amount)));
+    setSelectedDate(addDays(baseDate, direction * amount).toISOString().slice(0, 10));
   }
 
   function clearFilters() {
@@ -473,13 +451,13 @@ export default function DispatchCalendarTab({
               Nhìn nhanh xe, tài xế và chuyến theo ngày/tuần
             </h3>
             <p className="mt-2 text-sm text-admin-steel">
-              Dữ liệu được gom từ Booking, Chuyến đi và Lịch xe để tránh trùng xe hoặc sót phân công.
+              Theo dõi đơn, lịch xe và chuyến đi theo từng bước. Cảnh báo dựa trên giờ chạy và giờ kết thúc dự kiến.
             </p>
           </div>
 
           <div className="flex flex-wrap gap-3">
             <button type="button" className="admin-button-ghost" onClick={handleOpenBookings}>
-              Mở booking
+              Mở đơn đặt xe
             </button>
             <button type="button" className="admin-button-ghost" onClick={handleOpenTrips}>
               Mở chuyến đi
@@ -512,7 +490,9 @@ export default function DispatchCalendarTab({
               type="date"
               className="admin-field"
               value={selectedDate}
-              onChange={(event) => setSelectedDate(event.target.value)}
+              onChange={(event) => {
+                if (event.target.value) setSelectedDate(event.target.value);
+              }}
             />
           </label>
 
@@ -548,7 +528,7 @@ export default function DispatchCalendarTab({
             <button
               type="button"
               className="admin-button-secondary !px-4"
-              onClick={() => setSelectedDate(toDateInputValue(new Date()))}
+              onClick={() => setSelectedDate(getVietnamDayKey(new Date()))}
             >
               Hôm nay
             </button>
@@ -576,40 +556,43 @@ export default function DispatchCalendarTab({
       </div>
 
       {viewMode === "week" ? (
-        <div className="admin-card rounded-[1.25rem] p-4">
-          <div className="admin-scrollbar overflow-x-auto pb-2">
-            <div className="grid min-w-[1180px] grid-cols-7 gap-3">
-              {visibleDates.map((date) => {
-                const key = getDayKey(date);
-                const dayEvents = eventsByDay.get(key) ?? [];
+        <>
+          {conflicts.length ? <ConflictSummary conflicts={conflicts} /> : null}
+          <div className="admin-card rounded-[1.25rem] p-4">
+            <div className="admin-scrollbar overflow-x-auto pb-2">
+              <div className="grid min-w-[1180px] grid-cols-7 gap-3">
+                {visibleDates.map((date) => {
+                  const key = date.toISOString().slice(0, 10);
+                  const dayEvents = eventsByDay.get(key) ?? [];
 
-                return (
-                  <section key={key} className="rounded-[1.1rem] border border-slate-200 bg-slate-50 p-3">
-                    <div className="sticky top-0 z-10 rounded-[0.9rem] bg-white px-3 py-3 shadow-sm">
-                      <p className="text-xs font-bold uppercase tracking-[0.14em] text-admin-steel">
-                        {formatDayLabel(date, { short: true })}
-                      </p>
-                      <p className="mt-1 text-lg font-extrabold text-admin-ink">
-                        {dayEvents.length} lịch
-                      </p>
-                    </div>
+                  return (
+                    <section key={key} className="rounded-[1.1rem] border border-slate-200 bg-slate-50 p-3">
+                      <div className="sticky top-0 z-10 rounded-[0.9rem] bg-white px-3 py-3 shadow-sm">
+                        <p className="text-xs font-bold uppercase tracking-[0.14em] text-admin-steel">
+                          {formatDayLabel(date, { short: true })}
+                        </p>
+                        <p className="mt-1 text-lg font-extrabold text-admin-ink">
+                          {dayEvents.length} lịch
+                        </p>
+                      </div>
 
-                    <div className="mt-3 space-y-3">
-                      {dayEvents.map((event) => (
-                        <CalendarEventCard key={event.id} event={event} compact />
-                      ))}
-                      {!dayEvents.length ? (
-                        <div className="rounded-[1rem] border border-dashed border-slate-300 bg-white px-3 py-8 text-center text-sm font-semibold text-admin-steel">
-                          Trống lịch
-                        </div>
-                      ) : null}
-                    </div>
-                  </section>
-                );
-              })}
+                      <div className="mt-3 space-y-3">
+                        {dayEvents.map((event) => (
+                          <CalendarEventCard key={event.id} event={event} compact />
+                        ))}
+                        {!dayEvents.length ? (
+                          <div className="rounded-[1rem] border border-dashed border-slate-300 bg-white px-3 py-8 text-center text-sm font-semibold text-admin-steel">
+                            Trống lịch
+                          </div>
+                        ) : null}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
+        </>
       ) : (
         <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
           <div className="admin-card rounded-[1.25rem] p-6">
@@ -666,36 +649,7 @@ export default function DispatchCalendarTab({
               </div>
             </div>
 
-            <div className="admin-card rounded-[1.25rem] p-6">
-              <h3 className="admin-title text-xl font-extrabold text-admin-ink">
-                Cần kiểm tra
-              </h3>
-              <div className="mt-4 space-y-3">
-                {[...vehicleConflicts, ...driverConflicts].map((conflict) => (
-                  <div key={conflict.id} className="rounded-[1rem] border border-amber-200 bg-amber-50 px-4 py-3">
-                    <p className="font-extrabold text-admin-ink">{conflict.label}</p>
-                    <p className="mt-1 text-sm font-semibold text-amber-800">
-                      Có {conflict.count} lịch gần nhau trong {conflict.windowMinutes} phút ngày {conflict.dateKey}
-                    </p>
-                    <div className="mt-3 space-y-2">
-                      {conflict.items.map((item) => (
-                        <p
-                          key={item.id}
-                          className="rounded-[0.8rem] bg-white/75 px-3 py-2 text-xs font-bold text-admin-ink"
-                        >
-                          {formatTime(item.date)} · {item.sourceLabel} · {item.title}
-                        </p>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-                {!vehicleConflicts.length && !driverConflicts.length ? (
-                  <p className="rounded-[1rem] border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm font-semibold text-admin-steel">
-                    Chưa phát hiện trùng xe hoặc tài xế trong khung xem.
-                  </p>
-                ) : null}
-              </div>
-            </div>
+            <ConflictSummary conflicts={conflicts} />
           </aside>
         </section>
       )}

@@ -1,4 +1,10 @@
 ﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  formatVietnamDateTime as formatDateTime,
+  getVietnamDayKey,
+  toIsoVietnamDateTime,
+  toVietnamDateTimeInputValue as toDateTimeInputValue
+} from "../utils/dateInput";
 import AdminPagination, { PAGE_SIZE, getPageSlice } from "./AdminPagination";
 
 const paymentStatusOptions = [
@@ -11,18 +17,6 @@ const scheduleLifecycleOptions = [
   { value: "cancelled", label: "Hủy" }
 ];
 
-function formatDateTime(value) {
-  if (!value) return "Chưa có thời gian";
-
-  return new Date(value).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
-
 function formatCurrency(value) {
   if (value === null || value === undefined || value === "") return "Chưa ghi tiền";
 
@@ -34,26 +28,11 @@ function formatCurrency(value) {
 }
 
 function getDayKey(value) {
-  if (!value) return "unknown";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "unknown";
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return getVietnamDayKey(value) || "unknown";
 }
 
 function getMonthKey(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
+  return getVietnamDayKey(value).slice(0, 7);
 }
 
 function getBookingCreatedAt(item) {
@@ -112,15 +91,16 @@ function hasPaymentDraft(form) {
   );
 }
 
-function toDateTimeInputValue(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
+function getAmountError({ amount, paymentStatus }, input) {
+  const isBlank = amount == null || String(amount).trim() === "";
+  const numericAmount = Number(amount);
+  if (input?.validity.badInput || (!isBlank && (!Number.isFinite(numericAmount) || numericAmount < 0))) {
+    return "Số tiền phải là số hợp lệ từ 0 đồng trở lên.";
+  }
+  if (paymentStatus === "paid" && (isBlank || numericAmount <= 0)) {
+    return "Nhập số tiền lớn hơn 0 đồng trước khi đánh dấu đã thu.";
+  }
+  return "";
 }
 
 function createInlineDraft(payment) {
@@ -410,7 +390,7 @@ function exportItemsToExcel(items) {
               </tr>
               <tr>
                 <th class="report-cell report-subtitle-cell" colspan="11">Ngày xuất: ${escapeHtml(
-                  new Date().toLocaleString("vi-VN")
+                  formatDateTime(new Date())
                 )}</th>
               </tr>
               <tr>
@@ -441,7 +421,7 @@ function exportItemsToExcel(items) {
   const link = document.createElement("a");
 
   link.href = url;
-  link.download = `tien-xe-${new Date().toISOString().slice(0, 10)}.xls`;
+  link.download = `tien-xe-${getVietnamDayKey(new Date())}.xls`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -480,10 +460,16 @@ export default function VehicleTripPaymentsTab({
   const [draftSelectedMonth, setDraftSelectedMonth] = useState(defaultFilters.selectedMonth);
   const [inlineEditingId, setInlineEditingId] = useState("");
   const [inlineDraft, setInlineDraft] = useState(null);
+  const [inlineAmountError, setInlineAmountError] = useState("");
+  const [manualAmountError, setManualAmountError] = useState("");
   const [savingInlineId, setSavingInlineId] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [manualFormOpen, setManualFormOpen] = useState(() => hasPaymentDraft(tripPaymentForm));
   const manualFormId = useId();
+  const manualAmountErrorId = useId();
+  const inlineAmountErrorId = useId();
+  const manualAmountField = useRef(null);
+  const inlineAmountField = useRef(null);
   const manualFormHeading = useRef(null);
   const manualFormToggle = useRef(null);
   const hasFocusedBookings = Boolean(focusedBookingIds?.length);
@@ -569,43 +555,48 @@ export default function VehicleTripPaymentsTab({
 
   function handleInlineFieldChange(event) {
     const { name, value } = event.target;
+    if (name === "amount" || name === "paymentStatus") setInlineAmountError("");
     setInlineDraft((current) => (current ? { ...current, [name]: value } : current));
   }
 
   function startInlineEdit(payment) {
+    setInlineAmountError("");
     setInlineEditingId(payment.id);
     setInlineDraft(createInlineDraft(payment));
   }
 
   function startInlineCreate(item) {
+    setInlineAmountError("");
     setInlineEditingId(item.id);
     setInlineDraft(createInlineDraftFromSource(item, vehicles[0]?.id ?? ""));
   }
 
   function cancelInlineEdit() {
+    setInlineAmountError("");
     setInlineEditingId("");
     setInlineDraft(null);
   }
 
-  async function saveInlineEdit(paymentId) {
+  async function saveInlinePayment(itemKey, paymentId) {
     if (!inlineDraft) return;
 
-    setSavingInlineId(paymentId);
-    try {
-      await handleInlineUpdateTripPayment(paymentId, inlineDraft);
-      cancelInlineEdit();
-    } finally {
-      setSavingInlineId("");
+    const amountError = getAmountError(inlineDraft, inlineAmountField.current);
+    if (amountError) {
+      setInlineAmountError(amountError);
+      inlineAmountField.current?.focus();
+      return;
     }
-  }
-
-  async function saveInlineCreate(itemKey) {
-    if (!inlineDraft) return;
 
     setSavingInlineId(itemKey);
     try {
-      await handleCreateInlineTripPayment(inlineDraft);
+      if (paymentId) {
+        await handleInlineUpdateTripPayment(paymentId, inlineDraft);
+      } else {
+        await handleCreateInlineTripPayment(inlineDraft);
+      }
       cancelInlineEdit();
+    } catch {
+      // The parent reports the error. Keep the edited values available for retry.
     } finally {
       setSavingInlineId("");
     }
@@ -630,12 +621,29 @@ export default function VehicleTripPaymentsTab({
 
   function closeManualForm() {
     if (editingTripPaymentId) resetTripPaymentForm();
+    setManualAmountError("");
     setManualFormOpen(false);
     manualFormToggle.current?.focus();
   }
 
+  function handleManualAmountChange(event) {
+    setManualAmountError("");
+    handleTripPaymentFormChange(event);
+  }
+
+  function submitManualPayment(event) {
+    event.preventDefault();
+    const amountError = getAmountError(tripPaymentForm, manualAmountField.current);
+    if (amountError) {
+      setManualAmountError(amountError);
+      manualAmountField.current?.focus();
+      return;
+    }
+    return handleCreateTripPayment(event);
+  }
+
   const manualPaymentForm = showManualForm ? (
-      <form onSubmit={handleCreateTripPayment} className="admin-card rounded-[1.25rem] p-4 sm:p-5">
+      <form onSubmit={submitManualPayment} className="admin-card rounded-[1.25rem] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 ref={manualFormHeading} tabIndex={-1} className="admin-title text-xl font-extrabold text-admin-ink">
@@ -719,7 +727,7 @@ export default function VehicleTripPaymentsTab({
                 className="admin-select"
                 name="paymentStatus"
                 value={tripPaymentForm.paymentStatus}
-                onChange={handleTripPaymentFormChange}
+                onChange={handleManualAmountChange}
               >
                 {paymentStatusOptions.map((status) => (
                   <option key={status.value} value={status.value}>
@@ -753,17 +761,29 @@ export default function VehicleTripPaymentsTab({
             </label>
           </div>
 
-          <label className="space-y-2">
-            <span className="text-sm font-bold text-admin-ink">Số tiền</span>
-            <input
-              className="admin-field"
-              type="number"
-              name="amount"
-              placeholder="Ví dụ: 2500000"
-              value={tripPaymentForm.amount}
-              onChange={handleTripPaymentFormChange}
-            />
-          </label>
+          <div className="space-y-2">
+            <label className="block space-y-2">
+              <span className="text-sm font-bold text-admin-ink">Số tiền</span>
+              <input
+                ref={manualAmountField}
+                className="admin-field"
+                type="number"
+                step="any"
+                name="amount"
+                aria-required={tripPaymentForm.paymentStatus === "paid"}
+                aria-invalid={Boolean(manualAmountError)}
+                aria-describedby={manualAmountError ? manualAmountErrorId : undefined}
+                placeholder="Ví dụ: 2500000"
+                value={tripPaymentForm.amount}
+                onChange={handleManualAmountChange}
+              />
+            </label>
+            {manualAmountError ? (
+              <p id={manualAmountErrorId} role="alert" className="text-sm font-semibold text-rose-700">
+                {manualAmountError}
+              </p>
+            ) : null}
+          </div>
 
           <label className="space-y-2 sm:col-span-2">
             <span className="text-sm font-bold text-admin-ink">Ghi chú</span>
@@ -935,7 +955,7 @@ export default function VehicleTripPaymentsTab({
               (isInlineEditing ? inlineDraft.scheduleStatus : note?.status) ??
               (booking?.status === "completed" ? "completed" : booking?.status === "cancelled" ? "cancelled" : null);
             const amount = isInlineEditing ? inlineDraft.amount : payment?.amount;
-            const tripDateValue = isInlineEditing ? inlineDraft.tripDate : item.tripDate;
+            const tripDateValue = isInlineEditing ? toIsoVietnamDateTime(inlineDraft.tripDate) : item.tripDate;
 
             return (
               <div
@@ -1041,14 +1061,24 @@ export default function VehicleTripPaymentsTab({
                             onChange={handleInlineFieldChange}
                           />
                           <input
+                            ref={inlineAmountField}
                             className="admin-field"
                             type="number"
+                            step="any"
                             name="amount"
                             aria-label="Số tiền"
+                            aria-required={inlineDraft.paymentStatus === "paid"}
+                            aria-invalid={Boolean(inlineAmountError)}
+                            aria-describedby={inlineAmountError ? inlineAmountErrorId : undefined}
                             value={inlineDraft.amount}
                             onChange={handleInlineFieldChange}
                             placeholder="Số tiền"
                           />
+                          {inlineAmountError ? (
+                            <p id={inlineAmountErrorId} role="alert" className="text-sm font-semibold text-rose-700">
+                              {inlineAmountError}
+                            </p>
+                          ) : null}
                           <select
                             className="admin-select w-full"
                             name="paymentStatus"
@@ -1145,7 +1175,7 @@ export default function VehicleTripPaymentsTab({
                       <button
                         type="button"
                         onClick={() =>
-                          isInlineEditing ? saveInlineEdit(payment.id) : startInlineEdit(payment)
+                          isInlineEditing ? saveInlinePayment(payment.id, payment.id) : startInlineEdit(payment)
                         }
                         className="admin-button-secondary"
                         disabled={savingInlineId === payment.id}
@@ -1180,7 +1210,7 @@ export default function VehicleTripPaymentsTab({
                       <button
                         type="button"
                         onClick={() =>
-                          isInlineEditing ? saveInlineCreate(item.id) : startInlineCreate(item)
+                          isInlineEditing ? saveInlinePayment(item.id) : startInlineCreate(item)
                         }
                         className="admin-button-secondary"
                         disabled={savingInlineId === item.id}
@@ -1218,7 +1248,7 @@ export default function VehicleTripPaymentsTab({
                       <button
                         type="button"
                         onClick={() =>
-                          isInlineEditing ? saveInlineCreate(item.id) : startInlineCreate(item)
+                          isInlineEditing ? saveInlinePayment(item.id) : startInlineCreate(item)
                         }
                         className="admin-button-secondary"
                         disabled={savingInlineId === item.id}

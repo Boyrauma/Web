@@ -1,17 +1,7 @@
 import AdminPagination from "./AdminPagination";
 import { getBookingStatusClass, getBookingStatusLabel } from "../utils/bookingStatus";
-
-function formatDateTime(value) {
-  if (!value) return "Chưa có thời gian";
-
-  return new Date(value).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
+import { formatBookingTripDate, formatVietnamDateTime as formatDateTime } from "../utils/dateInput";
+import { summarizeTripPassengers } from "../utils/tripPassengers";
 
 const tripStatusOptions = [
   { value: "queue", label: "Đang xử lý" },
@@ -78,6 +68,12 @@ export default function TripsTab({
   resetTripForm
 }) {
   const filteredTrips = trips;
+  const selectedOrderIds = new Set(tripForm.bookingIds);
+  const selectedOrders = tripAssignableBookings.filter((booking) => selectedOrderIds.has(booking.id));
+  const { knownPassengers, ordersWithoutCount } = summarizeTripPassengers(selectedOrders);
+  const unknownOrders = ordersWithoutCount + selectedOrderIds.size - selectedOrders.length;
+  const vehicleCapacity = vehicles.find((vehicle) => vehicle.id === tripForm.vehicleId)?.seatCount;
+  const exceedsCapacity = Boolean(vehicleCapacity && knownPassengers > vehicleCapacity);
 
   async function handleExportCsv() {
     const exportTrips = await fetchAllFilteredTrips();
@@ -85,6 +81,7 @@ export default function TripsTab({
       [
         "Ten chuyen",
         "Ngay chay",
+        "Ket thuc du kien",
         "Trang thai",
         "Diem don",
         "Diem tra",
@@ -97,6 +94,7 @@ export default function TripsTab({
       ...exportTrips.map((trip) => [
         trip.title,
         formatDateTime(trip.tripDate),
+        trip.plannedEndAt ? formatDateTime(trip.plannedEndAt) : "",
         getTripStatusLabel(trip.status),
         trip.pickupLocation,
         trip.dropoffLocation,
@@ -136,16 +134,33 @@ export default function TripsTab({
             />
           </label>
 
-          <label className="space-y-2">
-            <span className="text-sm font-bold text-admin-ink">Thời gian chạy</span>
-            <input
-              className="admin-field"
-              type="datetime-local"
-              name="tripDate"
-              value={tripForm.tripDate}
-              onChange={handleTripFormChange}
-            />
-          </label>
+          <fieldset className="space-y-3">
+            <legend className="text-sm font-bold text-admin-ink">Giờ Việt Nam</legend>
+            <label className="block space-y-2">
+              <span className="text-sm font-semibold text-admin-ink">Thời gian bắt đầu</span>
+              <input
+                className="admin-field"
+                type="datetime-local"
+                name="tripDate"
+                value={tripForm.tripDate}
+                onChange={handleTripFormChange}
+              />
+            </label>
+            <label className="block space-y-2">
+              <span className="text-sm font-semibold text-admin-ink">Kết thúc dự kiến</span>
+              <input
+                className="admin-field"
+                type="datetime-local"
+                name="plannedEndAt"
+                min={tripForm.tripDate || undefined}
+                value={tripForm.plannedEndAt}
+                onChange={handleTripFormChange}
+              />
+            </label>
+            {tripForm.status === "draft" && !tripForm.plannedEndAt ? (
+              <p className="text-xs text-admin-steel">Cần có giờ kết thúc dự kiến trước khi xác nhận chuyến.</p>
+            ) : null}
+          </fieldset>
 
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-2">
@@ -183,7 +198,7 @@ export default function TripsTab({
                 <option value="">Chưa gán xe</option>
                 {vehicles.map((vehicle) => (
                   <option key={vehicle.id} value={vehicle.id}>
-                    {vehicle.name}
+                    {vehicle.name}{vehicle.seatCount ? ` · ${vehicle.seatCount} chỗ` : ""}
                   </option>
                 ))}
               </select>
@@ -250,6 +265,21 @@ export default function TripsTab({
               </span>
             </div>
 
+            {selectedOrderIds.size ? (
+              <div className="mt-3 space-y-1 text-sm" aria-live="polite">
+                <p className={exceedsCapacity ? "font-bold text-rose-700" : "font-semibold text-admin-ink"}>
+                  {exceedsCapacity
+                    ? `Đã biết ${knownPassengers} khách, vượt sức chứa ${vehicleCapacity} chỗ.`
+                    : vehicleCapacity
+                      ? `Đã biết ${knownPassengers} khách · Xe ${vehicleCapacity} chỗ`
+                      : `Đã biết ${knownPassengers} khách`}
+                </p>
+                {unknownOrders > 0 ? (
+                  <p className="text-xs font-semibold text-amber-800">{unknownOrders} đơn chưa có số khách.</p>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="mt-4 max-h-72 space-y-3 overflow-y-auto pr-1">
               {tripAssignableBookings.map((booking) => {
                 const checked = tripForm.bookingIds.includes(booking.id);
@@ -271,7 +301,7 @@ export default function TripsTab({
                         {booking.dropoffLocation || "Chưa có điểm trả"}
                       </p>
                       <p className="mt-1 text-xs text-slate-500">
-                        {formatDateTime(booking.tripDate)}
+                        {formatBookingTripDate(booking)} · {booking.passengerCount > 0 ? `${booking.passengerCount} khách` : "Chưa có số khách"}
                       </p>
                     </div>
                   </label>
@@ -403,7 +433,9 @@ export default function TripsTab({
                       {getTripStatusLabel(trip.status)}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-admin-steel">{formatDateTime(trip.tripDate)}</p>
+                  <p className="mt-2 text-sm text-admin-steel">
+                    {formatDateTime(trip.tripDate)} · {trip.plannedEndAt ? `Đến ${formatDateTime(trip.plannedEndAt)}` : "Chưa đặt giờ kết thúc"}
+                  </p>
                 </div>
               </div>
 
@@ -458,7 +490,7 @@ export default function TripsTab({
                             {booking.dropoffLocation || "Chưa có điểm trả"}
                           </p>
                           <p className="mt-1 text-xs text-slate-500">
-                            {booking.phoneNumber || "Chưa có số điện thoại"}
+                            {booking.phoneNumber || "Chưa có số điện thoại"} · {booking.passengerCount > 0 ? `${booking.passengerCount} khách` : "Chưa có số khách"}
                           </p>
                         </div>
                         <span className={`admin-pill ${getBookingStatusClass(booking.status)}`}>

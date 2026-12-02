@@ -8,6 +8,12 @@
     "apps/backend"
   ],
   "overrides": {
+    "@prisma/config@6.19.3": {
+      "deepmerge-ts": "~8.0.2",
+      "effect": "~3.22.5"
+    },
+    "cross-spawn": "^7.1.0",
+    "vite": "~8.3.7",
     "express": {
       "body-parser": "~1.20.9",
       "proxy-addr": "~2.0.8",
@@ -20,7 +26,7 @@
     "dev:backend": "npm --workspace @dinhdung/backend run dev",
     "build": "npm run build --workspaces",
     "lint": "npm run lint --workspaces",
-    "test": "npm run test --workspace @dinhdung/backend && npm run test --workspace @dinhdung/frontend",
+    "test": "npm run test --workspace @dinhdung/backend && npm run test --workspace @dinhdung/frontend && npm run test --workspace @dinhdung/admin",
     "clean:report": "powershell -ExecutionPolicy Bypass -File scripts/cleanup-safe.ps1 -ReportOnly",
     "clean:safe": "powershell -ExecutionPolicy Bypass -File scripts/cleanup-safe.ps1",
     "clean:build": "powershell -ExecutionPolicy Bypass -File scripts/cleanup-safe.ps1 -IncludeBuildOutputs",

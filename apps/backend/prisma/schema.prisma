@@ -96,8 +96,10 @@ model BookingRequest {
   pickupLocation    String
   dropoffLocation   String
   tripDate          DateTime?
+  pickupTimeConfirmed Boolean?
   passengerCount    Int?
   note              String?
+  publicSubmissionKey String?              @unique
   status            String                 @default("new")
   internalNote      String?
   cancelReason      String?
@@ -160,6 +162,7 @@ model Trip {
   id              String           @id @default(cuid())
   title           String
   tripDate        DateTime?
+  plannedEndAt    DateTime?
   pickupLocation  String?
   dropoffLocation String?
   vehicleId       String?
