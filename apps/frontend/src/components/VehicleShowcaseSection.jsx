@@ -17,7 +17,7 @@ export default function VehicleShowcaseSection({
 
   function selectVehicle(slug) {
     setSelectedVehicleSlug(slug);
-    if (window.matchMedia?.("(max-width: 1023px)").matches) {
+    if (window.matchMedia?.("(max-width: 1023px)")?.matches) {
       window.dispatchEvent(
         new window.CustomEvent(SECTION_NAVIGATION_EVENT, { detail: { hash: `#${previewId}` } })
       );

@@ -400,10 +400,10 @@ describe("HomePage vehicle showcase", () => {
   });
 
   it("requests a scroll to the chosen vehicle when the layout is stacked", async () => {
-    const matchMedia = vi.fn()
-      .mockReturnValueOnce({ matches: true })
-      .mockReturnValueOnce({ matches: false });
-    vi.stubGlobal("matchMedia", matchMedia);
+    let isStacked = true;
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: isStacked && query === "(max-width: 1023px)"
+    }));
     const navigateToSection = vi.fn();
     window.addEventListener(SECTION_NAVIGATION_EVENT, navigateToSection);
 
@@ -414,6 +414,7 @@ describe("HomePage vehicle showcase", () => {
       expect(navigateToSection.mock.calls[0][0].detail.hash).toBe("#showcase-vehicle-preview");
       expect(screen.getByRole("article", { name: santafe.name })).toBeTruthy();
 
+      isStacked = false;
       fireEvent.click(screen.getByRole("button", { name: /VinFast Lux A2.0/ }));
       expect(navigateToSection).toHaveBeenCalledOnce();
       expect(screen.getByRole("article", { name: vinfast.name })).toBeTruthy();
