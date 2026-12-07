@@ -292,6 +292,7 @@ function ConflictSummary({ conflicts }) {
 }
 
 export default function DispatchCalendarTab({
+  todayKey,
   bookings,
   trips,
   scheduleNotes,
@@ -302,7 +303,8 @@ export default function DispatchCalendarTab({
   handleOpenTrips
 }) {
   const [viewMode, setViewMode] = useState("week");
-  const [selectedDate, setSelectedDate] = useState(() => getVietnamDayKey(new Date()));
+  const [selectedDay, setSelectedDay] = useState("");
+  const selectedDate = selectedDay || todayKey;
   const [resourceFilter, setResourceFilter] = useState("all");
   const [searchValue, setSearchValue] = useState("");
 
@@ -396,7 +398,7 @@ export default function DispatchCalendarTab({
 
   function moveRange(direction) {
     const amount = viewMode === "week" ? 7 : 1;
-    setSelectedDate(addDays(baseDate, direction * amount).toISOString().slice(0, 10));
+    setSelectedDay(addDays(baseDate, direction * amount).toISOString().slice(0, 10));
   }
 
   function clearFilters() {
@@ -491,7 +493,7 @@ export default function DispatchCalendarTab({
               className="admin-field"
               value={selectedDate}
               onChange={(event) => {
-                if (event.target.value) setSelectedDate(event.target.value);
+                if (event.target.value) setSelectedDay(event.target.value);
               }}
             />
           </label>
@@ -528,7 +530,7 @@ export default function DispatchCalendarTab({
             <button
               type="button"
               className="admin-button-secondary !px-4"
-              onClick={() => setSelectedDate(getVietnamDayKey(new Date()))}
+              onClick={() => setSelectedDay("")}
             >
               Hôm nay
             </button>

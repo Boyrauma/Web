@@ -1,3 +1,10 @@
+const managedVehicleImage = /^\/(?:image|uploads)\/vehicles\/([a-z0-9_-]+\.(?:jpe?g|png|webp))$/i;
+
+export function getVehiclePreviewUrl(src, size) {
+  const filename = managedVehicleImage.exec(src)?.[1];
+  return filename ? `/image/vehicles/previews-v1/${size}/${filename}.webp` : null;
+}
+
 function normalizeImageText(value) {
   return String(value ?? "")
     .normalize("NFD")

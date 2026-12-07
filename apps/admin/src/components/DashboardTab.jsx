@@ -1,37 +1,9 @@
 import { getBookingStatusClass, getBookingStatusLabel } from "../utils/bookingStatus";
-import { formatBookingTripDate, getVietnamDayKey } from "../utils/dateInput";
+import { formatBookingTripDate, getMonthCalendarDays, getVietnamDayKey } from "../utils/dateInput";
+import { getDispatchDayWindow, tripOverlapsDispatchDay } from "../utils/dispatchCalendar";
 
 const WEEKDAY_LABELS = ["Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7", "CN"];
 const BOOKING_SCHEDULE_STEP_STATUSES = new Set(["confirmed", "assigned", "scheduled"]);
-
-function startOfMonth(date) {
-  return new Date(date.getFullYear(), date.getMonth(), 1);
-}
-
-function getCalendarStart(date) {
-  const firstDay = startOfMonth(date);
-  const weekday = (firstDay.getDay() + 6) % 7;
-  const start = new Date(firstDay);
-  start.setDate(firstDay.getDate() - weekday);
-  start.setHours(0, 0, 0, 0);
-  return start;
-}
-
-function buildCalendarDays(baseDate) {
-  const start = getCalendarStart(baseDate);
-  return Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(start);
-    date.setDate(start.getDate() + index);
-    return date;
-  });
-}
-
-function formatDayKey(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
 
 function formatDateTime(value) {
   if (!value) return "Chưa có thời gian";
@@ -147,28 +119,20 @@ function buildRecentRequests(bookings = []) {
     .slice(0, 5);
 }
 
-function isSameDay(value, date) {
-  if (!value) return false;
-  const nextDate = new Date(value);
-  if (Number.isNaN(nextDate.getTime())) return false;
-
-  return getVietnamDayKey(nextDate) === getVietnamDayKey(date);
-}
-
 function isActiveScheduleStatus(status) {
   return !["completed", "canceled", "cancelled"].includes(status);
 }
 
-function countTodayScheduleItems(scheduleNotes = [], bookings = [], today = new Date()) {
+function countTodayScheduleItems(scheduleNotes, bookings, todayKey) {
   const scheduledBookingIds = new Set(
     scheduleNotes.map((note) => note.bookingRequestId).filter(Boolean)
   );
   const scheduleCount = scheduleNotes.filter(
-    (note) => isSameDay(note.tripDate, today) && isActiveScheduleStatus(note.status) && !note.bookingRequest?.tripId
+    (note) => getVietnamDayKey(note.tripDate) === todayKey && isActiveScheduleStatus(note.status) && !note.bookingRequest?.tripId
   ).length;
   const bookingCount = bookings.filter(
     (booking) =>
-      isSameDay(booking.tripDate, today) &&
+      getVietnamDayKey(booking.tripDate) === todayKey &&
       BOOKING_SCHEDULE_STEP_STATUSES.has(booking.status) &&
       !booking.tripId &&
       !scheduledBookingIds.has(booking.id)
@@ -177,15 +141,12 @@ function countTodayScheduleItems(scheduleNotes = [], bookings = [], today = new 
   return scheduleCount + bookingCount;
 }
 
-function countDueReminders(reminders = [], today = new Date()) {
-  const endOfToday = new Date(today);
-  endOfToday.setHours(23, 59, 59, 999);
+function countDueReminders(reminders, todayKey) {
+  const { end } = getDispatchDayWindow(todayKey);
 
   return reminders.filter((reminder) => {
     if (!["pending", "failed"].includes(reminder.status)) return false;
-    const remindAt = new Date(reminder.remindAt);
-    if (Number.isNaN(remindAt.getTime())) return false;
-    return remindAt.getTime() <= endOfToday.getTime();
+    return Date.parse(reminder.remindAt) < end;
   }).length;
 }
 
@@ -194,6 +155,7 @@ function countUnpaidPayments(payments = []) {
 }
 
 export default function DashboardTab({
+  todayKey,
   vehicleCount,
   bookings,
   scheduleNotes,
@@ -209,21 +171,22 @@ export default function DashboardTab({
   handleOpenTrips,
   handleOpenVehicleTripPayments,
 }) {
-  const today = new Date();
+  const today = new Date(`${todayKey}T00:00:00Z`);
   const monthLabel = today.toLocaleDateString("vi-VN", {
+    timeZone: "UTC",
     month: "long",
     year: "numeric"
   });
-  const calendarDays = buildCalendarDays(today);
-  const currentMonth = today.getMonth();
+  const calendarDays = getMonthCalendarDays(todayKey);
+  const currentMonth = today.getUTCMonth();
   const calendarMap = buildCalendarMap(scheduleNotes, bookings);
   const recentRequests = buildRecentRequests(bookings);
-  const todayScheduleItemCount = countTodayScheduleItems(scheduleNotes, bookings, today);
+  const todayScheduleItemCount = countTodayScheduleItems(scheduleNotes, bookings, todayKey);
   const todayTripCount = trips.filter(
-    (trip) => isSameDay(trip.tripDate, today) && isActiveScheduleStatus(trip.status)
+    (trip) => tripOverlapsDispatchDay(trip, todayKey) && isActiveScheduleStatus(trip.status)
   ).length;
   const unpaidPaymentCount = countUnpaidPayments(payments);
-  const dueReminderCount = countDueReminders(reminders, today);
+  const dueReminderCount = countDueReminders(reminders, todayKey);
   const workflowSteps = [
     {
       label: "Đơn đặt xe",
@@ -325,10 +288,10 @@ export default function DashboardTab({
                 </div>
               ))}
               {calendarDays.map((date) => {
-                const dayKey = formatDayKey(date);
+                const dayKey = date.toISOString().slice(0, 10);
                 const dayItems = calendarMap[dayKey] ?? [];
-                const isCurrentMonth = date.getMonth() === currentMonth;
-                const isToday = formatDayKey(date) === formatDayKey(today);
+                const isCurrentMonth = date.getUTCMonth() === currentMonth;
+                const isToday = dayKey === todayKey;
 
                 return (
                   <div
@@ -340,7 +303,7 @@ export default function DashboardTab({
                     } ${isToday ? "ring-2 ring-emerald-200" : ""}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-extrabold text-admin-ink">{date.getDate()}</span>
+                      <span className="text-sm font-extrabold text-admin-ink">{date.getUTCDate()}</span>
                       {dayItems.length ? (
                         <span className="rounded-full bg-emerald-100 px-2 py-1 text-[11px] font-bold text-emerald-700">
                           {dayItems.length} mục

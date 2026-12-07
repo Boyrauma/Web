@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import HomePage from "./pages/HomePage";
 import NotFoundPage from "./pages/NotFoundPage";
 import {
   getShowcaseVehicleSlug,
+  isMobileBookingDestination,
   isVehicleBookingDestination,
   SECTION_NAVIGATION_EVENT
 } from "./utils/sectionNavigation";
@@ -85,18 +86,23 @@ function scheduleHashTargetScroll(hash) {
   let scrollFrameId = 0;
 
   const scrollToHashTarget = () => {
-    const element = document.getElementById(elementId);
+    const mobileBookingForm = isMobileBookingDestination({ pathname: window.location.pathname, hash })
+      ? document.getElementById("booking-form")
+      : null;
+    const element = mobileBookingForm ?? document.getElementById(elementId);
     if (!element) return;
 
     const headerHeight = document.querySelector("header")?.getBoundingClientRect().height ?? 0;
     const elementRect = element.getBoundingClientRect();
-    const targetTop = getHashTargetScrollTop({
-      scrollY: window.scrollY,
-      elementTop: elementRect.top,
-      elementHeight: elementRect.height,
-      viewportHeight: window.innerHeight,
-      headerHeight
-    });
+    const targetTop = mobileBookingForm
+      ? Math.max(0, window.scrollY + elementRect.top - headerHeight - 16)
+      : getHashTargetScrollTop({
+          scrollY: window.scrollY,
+          elementTop: elementRect.top,
+          elementHeight: elementRect.height,
+          viewportHeight: window.innerHeight,
+          headerHeight
+        });
     const prefersReducedMotion =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -117,10 +123,15 @@ function scheduleHashTargetScroll(hash) {
 
 function ScrollToTop() {
   const location = useLocation();
+  const cancelShortcutScroll = useRef(() => {});
 
   useEffect(() => {
+    cancelShortcutScroll.current();
+
     // HomePage handles these targets after its async content has settled.
-    if (getShowcaseVehicleSlug(location) || isVehicleBookingDestination(location)) return;
+    if (getShowcaseVehicleSlug(location) ||
+      isVehicleBookingDestination(location) ||
+      isMobileBookingDestination(location)) return;
 
     if (location.hash) {
       return scheduleHashTargetScroll(location.hash);
@@ -130,19 +141,17 @@ function ScrollToTop() {
   }, [location]);
 
   useEffect(() => {
-    let cancelSectionNavigation = () => {};
-
     const handleSectionNavigation = (event) => {
       if (!event.detail?.hash) return;
-      cancelSectionNavigation();
-      cancelSectionNavigation = scheduleHashTargetScroll(event.detail.hash);
+      cancelShortcutScroll.current();
+      cancelShortcutScroll.current = scheduleHashTargetScroll(event.detail.hash);
     };
 
     window.addEventListener(SECTION_NAVIGATION_EVENT, handleSectionNavigation);
 
     return () => {
       window.removeEventListener(SECTION_NAVIGATION_EVENT, handleSectionNavigation);
-      cancelSectionNavigation();
+      cancelShortcutScroll.current();
     };
   }, []);
 

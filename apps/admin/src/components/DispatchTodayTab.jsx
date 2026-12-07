@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { getBookingStatusClass, getBookingStatusLabel } from "../utils/bookingStatus";
-import { formatBookingTripDate, getVietnamDayKey as getDayKey } from "../utils/dateInput";
+import { formatBookingTripDate, formatVietnamDateTime } from "../utils/dateInput";
+import { getDispatchDayWindow } from "../utils/dispatchCalendar";
 
 function formatDateTime(value) {
   if (!value) return "Chưa có thời gian";
@@ -52,6 +53,24 @@ const dispatchTripStatuses = {
   in_progress: "Đang chạy"
 };
 
+const tripAlertPreviewCount = 3;
+const tripAlertCopy = {
+  not_started: {
+    label: "Quá giờ đón, chưa bắt đầu",
+    timeLabel: "Giờ đón dự kiến",
+    action: "Bắt đầu chuyến"
+  },
+  not_finished: {
+    label: "Quá giờ dự kiến, chưa kết thúc",
+    timeLabel: "Giờ kết thúc dự kiến",
+    action: "Kết thúc chuyến"
+  },
+  missing_end: {
+    label: "Chưa có giờ kết thúc dự kiến",
+    action: "Bổ sung giờ"
+  }
+};
+
 function matchesAssignmentFilter(booking, filterValue) {
   if (filterValue === "all") return true;
   if (filterValue === "unassigned") return !booking.assignedVehicleId && !booking.assignedDriverId;
@@ -62,7 +81,11 @@ function matchesAssignmentFilter(booking, filterValue) {
   return true;
 }
 
-function ResourcePreview({ title, items, emptyText, tone }) {
+function ResourcePreview({ title, items, emptyText, tone, runningIds }) {
+  const previewItems = runningIds?.size
+    ? [...items].sort((left, right) => Number(runningIds.has(right.id)) - Number(runningIds.has(left.id)))
+    : items;
+
   return (
     <div className="rounded-[1rem] border border-slate-200 bg-slate-50 px-4 py-4">
       <div className="flex items-center justify-between gap-3">
@@ -70,9 +93,12 @@ function ResourcePreview({ title, items, emptyText, tone }) {
         <span className={`admin-pill ${tone}`}>{items.length}</span>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {items.slice(0, 4).map((item) => (
-          <span key={item.id} className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-admin-steel">
+        {previewItems.slice(0, 4).map((item) => (
+          <span key={item.id} className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-admin-steel">
             {item.fullName || item.name}
+            {runningIds?.has(item.id) ? (
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">Đang phục vụ</span>
+            ) : null}
           </span>
         ))}
         {items.length > 4 ? (
@@ -87,33 +113,37 @@ function ResourcePreview({ title, items, emptyText, tone }) {
 }
 
 export default function DispatchTodayTab({
+  todayKey,
   todayBookings,
   pendingBookings,
   todayTrips = [],
+  tripAlerts = [],
   reminders = [],
   payments = [],
   busyVehicles,
   readyVehicles,
   availableDrivers,
   assignedDrivers,
+  runningVehicleIds,
+  runningDriverIds,
   handleOpenBookings,
   handleOpenScheduleNotes,
   handleOpenBookingVoucher,
-  handleOpenTripVoucher
+  handleOpenTripVoucher,
+  handleAdvanceTripAlert,
+  handleEditTripAlert,
+  updatingTripAlertId
 }) {
   const [searchValue, setSearchValue] = useState("");
   const [assignmentFilter, setAssignmentFilter] = useState("all");
-  const todayKey = useMemo(() => getDayKey(new Date()), []);
-
+  const [showAllTripAlerts, setShowAllTripAlerts] = useState(false);
   const dueReminders = useMemo(() => {
-    const now = Date.now();
+    const { end } = getDispatchDayWindow(todayKey);
 
     return reminders
       .filter((reminder) => {
         if (!["pending", "failed"].includes(reminder.status)) return false;
-        const remindAt = new Date(reminder.remindAt).getTime();
-        if (Number.isNaN(remindAt)) return false;
-        return remindAt <= now || getDayKey(reminder.remindAt) === todayKey;
+        return Date.parse(reminder.remindAt) < end;
       })
       .sort((left, right) => new Date(left.remindAt).getTime() - new Date(right.remindAt).getTime())
       .slice(0, 6);
@@ -175,14 +205,15 @@ export default function DispatchTodayTab({
     });
   }, [assignmentFilter, searchValue, todayTrips]);
 
-  const workToDoCount = pendingBookings.length + dueReminders.length + unpaidPayments.length;
+  const workToDoCount = tripAlerts.length + pendingBookings.length + dueReminders.length + unpaidPayments.length;
   const activeScheduleCount = todayBookings.length + todayTrips.length;
+  const runningVehicleCount = busyVehicles.filter((vehicle) => runningVehicleIds?.has(vehicle.id)).length;
 
   const kpis = [
     {
       label: "Cần xử lý",
       value: workToDoCount,
-      note: `${pendingBookings.length} phân công, ${dueReminders.length} nhắc việc`
+      note: `${tripAlerts.length} chuyến cần theo dõi, ${pendingBookings.length} phân công, ${dueReminders.length} nhắc việc`
     },
     {
       label: "Lịch chạy",
@@ -190,9 +221,9 @@ export default function DispatchTodayTab({
       note: `${todayBookings.length} đơn đặt xe, ${todayTrips.length} chuyến đi`
     },
     {
-      label: "Xe đang dùng",
+      label: "Xe đã xếp chuyến",
       value: busyVehicles.length,
-      note: `${readyVehicles.length} xe còn trống`
+      note: `${runningVehicleCount} đang phục vụ · ${readyVehicles.length} chưa xếp chuyến`
     },
     {
       label: "Chưa thu tiền",
@@ -348,6 +379,55 @@ export default function DispatchTodayTab({
             </div>
 
             <div className="mt-5 space-y-5">
+              {tripAlerts.length > 0 ? (
+                <section aria-labelledby="dispatch-trip-alerts-heading">
+                  <h4 id="dispatch-trip-alerts-heading" className="font-extrabold text-admin-ink">
+                    Chuyến cần xử lý
+                  </h4>
+                  <ul id="dispatch-trip-alerts" className="mt-3 space-y-2">
+                    {(showAllTripAlerts ? tripAlerts : tripAlerts.slice(0, tripAlertPreviewCount)).map((alert) => {
+                      const { trip, kind, deadline } = alert;
+                      const copy = tripAlertCopy[kind];
+                      const onAction = kind === "missing_end" ? handleEditTripAlert : handleAdvanceTripAlert;
+                      const isUpdating = updatingTripAlertId === trip.id;
+
+                      return (
+                        <li key={trip.id} className="rounded-[0.9rem] border border-amber-100 bg-amber-50 px-3 py-3">
+                          <p className="break-words text-sm font-bold text-admin-ink">{trip.title}</p>
+                          <p className="mt-1 text-xs font-semibold text-amber-900">{copy.label}</p>
+                          {deadline !== null ? (
+                            <p className="mt-1 text-xs text-admin-steel">
+                              {copy.timeLabel} {formatVietnamDateTime(deadline)}
+                            </p>
+                          ) : null}
+                          {onAction ? (
+                            <button
+                              type="button"
+                              className="admin-button-ghost mt-2 !min-h-9 !px-3 !py-1.5 text-xs"
+                              disabled={isUpdating}
+                              onClick={() => onAction(kind === "missing_end" ? trip : alert)}
+                            >
+                              {isUpdating ? "Đang cập nhật…" : copy.action}
+                            </button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {tripAlerts.length > tripAlertPreviewCount ? (
+                    <button
+                      type="button"
+                      className="mt-3 text-sm font-bold text-admin-ink underline underline-offset-4"
+                      aria-controls="dispatch-trip-alerts"
+                      aria-expanded={showAllTripAlerts}
+                      onClick={() => setShowAllTripAlerts((current) => !current)}
+                    >
+                      {showAllTripAlerts ? "Thu gọn" : `Xem thêm ${tripAlerts.length - tripAlertPreviewCount} chuyến`}
+                    </button>
+                  ) : null}
+                </section>
+              ) : null}
+
               <div>
                 <div className="flex items-center justify-between gap-3">
                   <p className="font-extrabold text-admin-ink">Chờ phân công</p>
@@ -412,21 +492,23 @@ export default function DispatchTodayTab({
                 tone="bg-emerald-50 text-emerald-700"
               />
               <ResourcePreview
-                title="Tài xế đang nhận chuyến"
+                title="Tài xế đã phân công"
                 items={assignedDrivers}
+                runningIds={runningDriverIds}
                 emptyText="Chưa có tài xế được gán."
                 tone="bg-indigo-50 text-indigo-700"
               />
               <ResourcePreview
-                title="Xe đang dùng"
+                title="Xe đã xếp chuyến"
                 items={busyVehicles}
-                emptyText="Chưa có xe được gán."
+                runningIds={runningVehicleIds}
+                emptyText="Chưa có xe được xếp chuyến."
                 tone="bg-amber-50 text-amber-700"
               />
               <ResourcePreview
-                title="Xe còn trống"
+                title="Xe chưa xếp chuyến"
                 items={readyVehicles}
-                emptyText="Không còn xe trống."
+                emptyText="Không có xe chưa xếp chuyến."
                 tone="bg-sky-50 text-sky-700"
               />
             </div>

@@ -1,12 +1,35 @@
 import TurnstileWidget from "./TurnstileWidget";
 
-function getTodayInputValue() {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
+const vietnamDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Ho_Chi_Minh",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
 
+export function getMinimumBookingDate() {
+  const { year, month, day } = Object.fromEntries(
+    vietnamDateFormatter.formatToParts(new Date()).map(({ type, value }) => [type, value])
+  );
   return `${year}-${month}-${day}`;
+}
+
+function BookingField({ name, label, error, className = "", children }) {
+  const inputId = `booking-${name}`;
+  const errorId = `${inputId}-error`;
+
+  return (
+    <div className={`min-w-0 space-y-2 ${className}`} data-booking-field>
+      <label htmlFor={inputId} className="block text-sm font-bold text-brand-navy">{label}</label>
+      {children({
+        id: inputId,
+        name,
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": error ? errorId : undefined
+      })}
+      {error ? <p id={errorId} className="text-sm font-semibold text-rose-700">{error}</p> : null}
+    </div>
+  );
 }
 
 export default function BookingSection({
@@ -14,6 +37,7 @@ export default function BookingSection({
   onBookingIntent,
   hotline,
   formData,
+  fieldErrors = {},
   vehicles = [],
   noteMaxLength = 2000,
   submitState,
@@ -37,7 +61,7 @@ export default function BookingSection({
     (captchaState.initialized && !captchaState.proofLoading && captchaState.proofError);
   const isSubmitDisabled =
     submitState.loading || isBackgroundVerificationPreparing || isWaitingForTurnstile;
-  const minimumTripDate = getTodayInputValue();
+  const minimumTripDate = getMinimumBookingDate();
 
   let submitLabel = "Gửi lịch xe";
 
@@ -91,90 +115,99 @@ export default function BookingSection({
         </div>
 
         <form
+          id="booking-form"
+          aria-label="Đặt lịch xe"
+          noValidate
           onSubmit={handleSubmit}
           onFocusCapture={onBookingIntent}
           onPointerDown={onBookingIntent}
           className="grid grid-cols-[minmax(0,1fr)] gap-3.5 rounded-[2rem] border border-[#e4d5bb] bg-white/95 p-4 shadow-[0_24px_70px_rgba(20,35,60,0.08)] sm:p-5 lg:p-6 md:grid-cols-2"
         >
-          <label className="min-w-0 space-y-2">
-            <span className="text-sm font-bold text-brand-navy">Họ và tên</span>
-            <input
-              className="field"
-              name="customerName"
-              autoComplete="name"
-              placeholder="Nguyễn Văn A"
-              value={formData.customerName}
-              onChange={handleChange}
-              maxLength={100}
-              required
-            />
-          </label>
-          <label className="min-w-0 space-y-2">
-            <span className="text-sm font-bold text-brand-navy">Số điện thoại</span>
-            <input
-              className="field"
-              name="phoneNumber"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="09xx xxx xxx"
-              value={formData.phoneNumber}
-              onChange={handleChange}
-              maxLength={20}
-              required
-            />
-          </label>
-          <label className="min-w-0 space-y-2">
-            <span className="text-sm font-bold text-brand-navy">Ngày đi</span>
-            <input
-              className="field field-date"
-              name="tripDate"
-              type="date"
-              min={minimumTripDate}
-              value={formData.tripDate}
-              onChange={handleChange}
-              required
-            />
-          </label>
-          <label className="min-w-0 space-y-2">
-            <span className="text-sm font-bold text-brand-navy">Số người</span>
-            <input
-              className="field"
-              name="passengerCount"
-              type="number"
-              inputMode="numeric"
-              min="1"
-              max="200"
-              placeholder="Ví dụ: 12"
-              value={formData.passengerCount}
-              onChange={handleChange}
-              required
-            />
-          </label>
-          <label className="min-w-0 space-y-1.5 md:col-span-1">
-            <span className="text-sm font-bold text-brand-navy">Điểm đón</span>
-            <input
-              className="field"
-              name="pickupLocation"
-              placeholder="Thanh Hóa, Sầm Sơn..."
-              value={formData.pickupLocation}
-              onChange={handleChange}
-              maxLength={200}
-              required
-            />
-          </label>
-          <label className="min-w-0 space-y-1.5 md:col-span-1">
-            <span className="text-sm font-bold text-brand-navy">Điểm đến</span>
-            <input
-              className="field"
-              name="dropoffLocation"
-              placeholder="Ninh Bình, Hà Nội..."
-              value={formData.dropoffLocation}
-              onChange={handleChange}
-              maxLength={200}
-              required
-            />
-          </label>
+          <BookingField name="customerName" label="Họ và tên" error={fieldErrors.customerName}>
+            {(inputProps) => (
+              <input
+                {...inputProps}
+                className="field"
+                autoComplete="name"
+                placeholder="Nguyễn Văn A"
+                value={formData.customerName}
+                onChange={handleChange}
+                maxLength={100}
+                required
+              />
+            )}
+          </BookingField>
+          <BookingField name="phoneNumber" label="Số điện thoại" error={fieldErrors.phoneNumber}>
+            {(inputProps) => (
+              <input
+                {...inputProps}
+                className="field"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="09xx xxx xxx"
+                value={formData.phoneNumber}
+                onChange={handleChange}
+                maxLength={20}
+                required
+              />
+            )}
+          </BookingField>
+          <BookingField name="tripDate" label="Ngày đi" error={fieldErrors.tripDate}>
+            {(inputProps) => (
+              <input
+                {...inputProps}
+                className="field field-date"
+                type="date"
+                min={minimumTripDate}
+                value={formData.tripDate}
+                onChange={handleChange}
+                required
+              />
+            )}
+          </BookingField>
+          <BookingField name="passengerCount" label="Số người" error={fieldErrors.passengerCount}>
+            {(inputProps) => (
+              <input
+                {...inputProps}
+                className="field"
+                type="number"
+                inputMode="numeric"
+                min="1"
+                max="200"
+                placeholder="Ví dụ: 12"
+                value={formData.passengerCount}
+                onChange={handleChange}
+                required
+              />
+            )}
+          </BookingField>
+          <BookingField name="pickupLocation" label="Điểm đón" error={fieldErrors.pickupLocation}>
+            {(inputProps) => (
+              <input
+                {...inputProps}
+                className="field"
+                placeholder="Thanh Hóa, Sầm Sơn..."
+                value={formData.pickupLocation}
+                onChange={handleChange}
+                maxLength={200}
+                required
+              />
+            )}
+          </BookingField>
+          <BookingField name="dropoffLocation" label="Điểm đến" error={fieldErrors.dropoffLocation}>
+            {(inputProps) => (
+              <input
+                {...inputProps}
+                className="field"
+                placeholder="Ninh Bình, Hà Nội..."
+                value={formData.dropoffLocation}
+                onChange={handleChange}
+                maxLength={200}
+                required
+              />
+            )}
+          </BookingField>
           <label className="min-w-0 space-y-1.5 md:col-span-2">
             <span className="text-sm font-bold text-brand-navy">Mẫu xe mong muốn</span>
             <span className="booking-vehicle-select relative block">
@@ -199,17 +232,18 @@ export default function BookingSection({
               </svg>
             </span>
           </label>
-          <label className="min-w-0 space-y-2 md:col-span-2">
-            <span className="text-sm font-bold text-brand-navy">Ghi chú</span>
-            <textarea
-              className="field min-h-24 sm:min-h-28"
-              name="note"
-              placeholder="Thời gian đón, lịch trình hoặc yêu cầu riêng..."
-              value={formData.note}
-              onChange={handleChange}
-              maxLength={noteMaxLength}
-            />
-          </label>
+          <BookingField name="note" label="Ghi chú" error={fieldErrors.note} className="md:col-span-2">
+            {(inputProps) => (
+              <textarea
+                {...inputProps}
+                className="field min-h-24 sm:min-h-28"
+                placeholder="Thời gian đón, lịch trình hoặc yêu cầu riêng..."
+                value={formData.note}
+                onChange={handleChange}
+                maxLength={noteMaxLength}
+              />
+            )}
+          </BookingField>
           <input
             type="text"
             name="website"

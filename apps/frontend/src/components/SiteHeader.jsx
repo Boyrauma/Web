@@ -89,7 +89,7 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bo
   }, [location.pathname, location.hash]);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[#d6c19a]/45 bg-[#f8f2e8]/88 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-[#d6c19a]/[0.45] bg-[#f8f2e8]/95 backdrop-blur-xl">
       <div className="site-shell mx-auto px-4 py-4 sm:px-6">
         <div className="flex items-center justify-between gap-3 sm:gap-4">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">

@@ -137,6 +137,10 @@ input.field.field-date {
   font-size: 16px;
 }
 
+#booking .field[aria-invalid="true"] {
+  border-color: #e11d48;
+}
+
 #booking input.field,
 #booking select.field {
   block-size: 2.875rem;

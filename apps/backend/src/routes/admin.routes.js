@@ -692,14 +692,16 @@ function validateLinkedTripStatus(currentStatus, nextStatus, { tripDate, vehicle
 }
 
 async function validateTripAssignment(tx, trip, currentTrip) {
-  if (!DISPATCHED_TRIP_STATUSES.includes(trip.status) || !trip.tripDate) return;
+  if (!DISPATCHED_TRIP_STATUSES.includes(trip.status)) return;
 
-  if (DISPATCHED_TRIP_STATUSES.includes(currentTrip?.status) &&
-      currentTrip.tripDate?.getTime() === trip.tripDate.getTime() &&
-      currentTrip.plannedEndAt?.getTime() === trip.plannedEndAt?.getTime() &&
-      currentTrip.vehicleId === trip.vehicleId && currentTrip.driverId === trip.driverId) {
-    return;
-  }
+  const keepsResources = currentTrip?.vehicleId === trip.vehicleId && currentTrip?.driverId === trip.driverId;
+  const checkRunning = trip.status === "in_progress" &&
+    (currentTrip?.status !== "in_progress" || !keepsResources);
+  const keepsPlannedAssignment = DISPATCHED_TRIP_STATUSES.includes(currentTrip?.status) && keepsResources &&
+    currentTrip.tripDate?.getTime() === trip.tripDate?.getTime() &&
+    currentTrip.plannedEndAt?.getTime() === trip.plannedEndAt?.getTime();
+  const checkPlanned = trip.tripDate && !keepsPlannedAssignment;
+  if (!checkRunning && !checkPlanned) return;
 
   const conflictsWith = [
     ...(trip.vehicleId ? [{ vehicleId: trip.vehicleId }] : []),
@@ -716,9 +718,38 @@ async function validateTripAssignment(tx, trip, currentTrip) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(CAST(${key} AS TEXT), 0))`;
   }
 
+  const excludeCurrentTrip = currentTrip ? { id: { not: currentTrip.id } } : {};
+  if (checkRunning) {
+    const runningTrip = await tx.trip.findFirst({
+      where: {
+        ...excludeCurrentTrip,
+        status: "in_progress",
+        OR: conflictsWith
+      },
+      select: {
+        title: true,
+        vehicleId: true,
+        vehicle: { select: { name: true } },
+        driver: { select: { fullName: true } }
+      },
+      orderBy: [{ tripDate: "asc" }, { id: "asc" }]
+    });
+
+    if (runningTrip) {
+      const sameVehicle = runningTrip.vehicleId && runningTrip.vehicleId === trip.vehicleId;
+      const resourceType = sameVehicle ? "Xe" : "Tài xế";
+      const resourceName = sameVehicle ? runningTrip.vehicle?.name : runningTrip.driver?.fullName;
+      const resource = resourceName ? `${resourceType} ${resourceName}` : resourceType;
+      const title = runningTrip.title.trim() || "Chuyến chưa đặt tên";
+      throw workflowConflict(`${resource} đang chạy chuyến “${title}”. Hãy hoàn tất chuyến đó trước khi tiếp tục.`);
+    }
+  }
+
+  if (!checkPlanned) return;
+
   const conflict = await tx.trip.findFirst({
     where: {
-      ...(currentTrip ? { id: { not: currentTrip.id } } : {}),
+      ...excludeCurrentTrip,
       status: { in: DISPATCHED_TRIP_STATUSES },
       AND: [
         { OR: conflictsWith },
@@ -2602,7 +2633,7 @@ router.post("/trips", requireAdminPermission("trips.manage"), asyncHandler(async
 }));
 
 router.patch("/trips/:id", requireAdminPermission("trips.manage"), asyncHandler(async (request, response) => {
-  const parsed = tripSchema.safeParse(request.body);
+  const parsed = tripUpdateSchema.safeParse(request.body);
 
   if (!parsed.success) {
     return response.status(400).json({
@@ -2617,6 +2648,9 @@ router.patch("/trips/:id", requireAdminPermission("trips.manage"), asyncHandler(
       include: { bookings: { select: { id: true } } }
     });
     if (!currentTrip) return null;
+    if (parsed.data.expectedUpdatedAt && Date.parse(parsed.data.expectedUpdatedAt) !== currentTrip.updatedAt.getTime()) {
+      throw workflowConflict("Chuyến đi vừa thay đổi. Hãy tải lại danh sách.");
+    }
 
     const currentBookingIds = currentTrip.bookings.map(({ id }) => id);
     const selectedBookingIds = [...new Set(parsed.data.bookingIds ?? currentBookingIds)];
@@ -2852,6 +2886,8 @@ const tripSchema = z.object({
   note: optionalStringField,
   bookingIds: z.array(z.string().min(1)).optional()
 });
+
+const tripUpdateSchema = tripSchema.extend({ expectedUpdatedAt: z.iso.datetime().optional() });
 
 const bookingUpdateSchema = z.object({
   customerName: z.string().min(1),

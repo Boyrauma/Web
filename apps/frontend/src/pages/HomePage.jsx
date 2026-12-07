@@ -1,6 +1,6 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import BookingSection from "../components/BookingSection";
+import BookingSection, { getMinimumBookingDate } from "../components/BookingSection";
 import FleetSection from "../components/FleetSection";
 import HeroSection from "../components/HeroSection";
 import ProcessSection from "../components/ProcessSection";
@@ -11,7 +11,12 @@ import StickyContactBar from "../components/StickyContactBar";
 import VehicleGalleryLightbox from "../components/VehicleGalleryLightbox";
 import VehicleShowcaseSection from "../components/VehicleShowcaseSection";
 import { applyDocumentBranding } from "../utils/branding";
-import { getShowcaseVehicleSlug, isVehicleBookingDestination } from "../utils/sectionNavigation";
+import {
+  getShowcaseVehicleSlug,
+  isMobileBookingDestination,
+  isVehicleBookingDestination,
+  SECTION_NAVIGATION_EVENT
+} from "../utils/sectionNavigation";
 import { applySeo, buildLocalBusinessSchema, resolveCanonicalUrl } from "../utils/seo";
 import {
   createBookingRequest,
@@ -139,6 +144,7 @@ export default function HomePage() {
   const { search } = location;
   const showcaseVehicleSlug = getShowcaseVehicleSlug(location);
   const isBookingDestination = isVehicleBookingDestination(location);
+  const isMobileBooking = isMobileBookingDestination(location);
   const bookingVehicleSlug = new URLSearchParams(search).get("xe");
   const explicitBookingKey =
     isBookingDestination && location.state?.prefillBookingVehicle ? location.key : null;
@@ -173,6 +179,7 @@ export default function HomePage() {
     website: ""
   });
   const [submitState, setSubmitState] = useState({ loading: false, message: "", error: "" });
+  const [fieldErrors, setFieldErrors] = useState({});
   const [shouldPrepareBooking, setShouldPrepareBooking] = useState(false);
   const [captchaState, setCaptchaState] = useState({
     initialized: false,
@@ -246,18 +253,24 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (pageState.loading || (!isBookingDestination && !showcaseVehicleSlug)) return;
+    const isBookingLink = isBookingDestination || isMobileBooking;
+    if (pageState.loading || (!isBookingLink && !showcaseVehicleSlug)) return;
 
     const frameId = window.requestAnimationFrame(() => {
       if (window.location.hash !== location.hash) return;
 
-      const target = isBookingDestination
+      if (isMobileBooking) {
+        window.dispatchEvent(new window.CustomEvent(SECTION_NAVIGATION_EVENT, { detail: { hash: location.hash } }));
+        return;
+      }
+
+      const target = isBookingLink
         ? bookingSectionRef.current
         : showcasePanelRef.current ?? document.getElementById("showcase-xe");
       if (!target) return;
 
       const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
-      if (!isBookingDestination && target === showcasePanelRef.current) {
+      if (!isBookingLink && target === showcasePanelRef.current) {
         target.focus({ preventScroll: true });
       }
       const top = window.scrollY + target.getBoundingClientRect().top - headerBottom;
@@ -265,7 +278,7 @@ export default function HomePage() {
     });
 
     return () => window.cancelAnimationFrame(frameId);
-  }, [isBookingDestination, location.hash, location.key, pageState.loading, showcaseVehicleSlug]);
+  }, [isBookingDestination, isMobileBooking, location.hash, location.key, pageState.loading, showcaseVehicleSlug]);
 
   useEffect(() => {
     const bookingSection = bookingSectionRef.current;
@@ -581,6 +594,13 @@ export default function HomePage() {
 
   function handleChange(event) {
     const { name, value } = event.target;
+    setFieldErrors((current) => {
+      const key = name === "vehicleSlug" ? "note" : name;
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
     setSubmitState((current) =>
       current.error || current.message ? { loading: false, message: "", error: "" } : current
     );
@@ -607,47 +627,43 @@ export default function HomePage() {
     }));
   }
 
-  function validateBookingForm(data) {
-    const requiredFields = [
-      data.customerName,
-      data.phoneNumber,
-      data.tripDate,
-      data.passengerCount,
-      data.pickupLocation,
-      data.dropoffLocation
-    ];
-
-    if (requiredFields.some((value) => !String(value ?? "").trim())) {
-      return "Vui lòng nhập đầy đủ thông tin liên hệ.";
+  function getBookingFieldErrors(details) {
+    const errors = {};
+    if (details.customerName.length < 2 || details.customerName.length > 100) {
+      errors.customerName = "Nhập họ và tên từ 2 đến 100 ký tự.";
     }
-
-    if (data.customerName.trim().length < 2) {
-      return "Vui lòng nhập họ và tên hợp lệ.";
+    const phoneLength = details.phoneNumber.replace(/\D/g, "").length;
+    if (phoneLength < 8 || phoneLength > 15 || details.phoneNumber.length > 20) {
+      errors.phoneNumber = "Nhập số điện thoại hợp lệ, từ 8 đến 15 chữ số.";
     }
-
-    const phoneDigits = data.phoneNumber.replace(/\D/g, "");
-    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
-      return "Vui lòng nhập số điện thoại hợp lệ.";
+    const tripDate = new Date(`${details.tripDate}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(details.tripDate) ||
+      Number.isNaN(tripDate.getTime()) ||
+      tripDate.toISOString().slice(0, 10) !== details.tripDate ||
+      details.tripDate < getMinimumBookingDate()) {
+      errors.tripDate = "Chọn ngày đi từ hôm nay trở đi.";
     }
-
-    const passengerCount = Number(data.passengerCount);
-    if (!Number.isInteger(passengerCount) || passengerCount <= 0) {
-      return "Vui lòng nhập số người hợp lệ.";
+    if (!Number.isInteger(details.passengerCount) || details.passengerCount < 1 || details.passengerCount > 200) {
+      errors.passengerCount = "Nhập số người từ 1 đến 200.";
     }
-
-    if (Number.isNaN(Date.parse(data.tripDate))) {
-      return "Vui lòng chọn ngày đi hợp lệ.";
+    if (details.pickupLocation.length < 2 || details.pickupLocation.length > 200) {
+      errors.pickupLocation = "Nhập điểm đón từ 2 đến 200 ký tự.";
     }
-
-    if (bookingNote.length > BOOKING_NOTE_MAX_LENGTH) {
-      return `Vui lòng rút gọn ghi chú còn tối đa ${noteMaxLength} ký tự.`;
+    if (details.dropoffLocation.length < 2 || details.dropoffLocation.length > 200) {
+      errors.dropoffLocation = "Nhập điểm đến từ 2 đến 200 ký tự.";
     }
+    if (details.note.length > BOOKING_NOTE_MAX_LENGTH) {
+      errors.note = `Rút gọn ghi chú còn tối đa ${noteMaxLength} ký tự.`;
+    }
+    return errors;
+  }
 
+  function getBookingVerificationError() {
     if (!captchaState.token) {
       return "Không thể tải captcha. Vui lòng thử lại sau ít phút.";
     }
 
-    if (!data.captchaAnswer) {
+    if (!formData.captchaAnswer) {
       return "Hệ thống xác thực chưa sẵn sàng. Vui lòng thử lại.";
     }
 
@@ -695,13 +711,6 @@ export default function HomePage() {
     event.preventDefault();
     if (bookingInFlightRef.current) return;
 
-    const validationError = validateBookingForm(formData);
-
-    if (validationError) {
-      setSubmitState({ loading: false, message: "", error: validationError });
-      return;
-    }
-
     const bookingDetails = {
       customerName: formData.customerName.trim(),
       phoneNumber: formData.phoneNumber.trim(),
@@ -711,6 +720,28 @@ export default function HomePage() {
       dropoffLocation: formData.dropoffLocation.trim(),
       note: bookingNote
     };
+    const nextErrors = getBookingFieldErrors(bookingDetails);
+    setFieldErrors(nextErrors);
+    const firstInvalidField = Object.keys(nextErrors)[0];
+    if (firstInvalidField) {
+      setSubmitState({ loading: false, message: "", error: "" });
+      const field = event.currentTarget.elements.namedItem(firstInvalidField);
+      const row = field?.closest("[data-booking-field]");
+      if (row) {
+        field.focus({ preventScroll: true });
+        const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+        const top = window.scrollY + row.getBoundingClientRect().top - headerBottom - 16;
+        window.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+      }
+      return;
+    }
+
+    const verificationError = getBookingVerificationError();
+    if (verificationError) {
+      setSubmitState({ loading: false, message: "", error: verificationError });
+      return;
+    }
+
     const detailsKey = JSON.stringify(bookingDetails);
     bookingInFlightRef.current = true;
     setSubmitState({ loading: true, message: "", error: "" });
@@ -814,6 +845,7 @@ export default function HomePage() {
           hotline={settingsMap.hotline}
           address={settingsMap.address}
           formData={{ ...formData, vehicleSlug: bookingVehicle?.slug ?? "" }}
+          fieldErrors={fieldErrors}
           vehicles={showcaseVehicles}
           noteMaxLength={noteMaxLength}
           submitState={submitState}

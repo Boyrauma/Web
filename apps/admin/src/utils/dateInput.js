@@ -44,6 +44,15 @@ export function getVietnamDayKey(value) {
   return toVietnamDateTimeInputValue(value).slice(0, 10);
 }
 
+export function getMonthCalendarDays(dayKey) {
+  // Use UTC dates as calendar labels. Convert to Vietnam instants only at the API boundary.
+  const firstOfMonth = new Date(`${dayKey.slice(0, 7)}-01T00:00:00Z`);
+  const firstCalendarDay = 1 - ((firstOfMonth.getUTCDay() + 6) % 7);
+  return Array.from({ length: 42 }, (_, index) =>
+    new Date(Date.UTC(firstOfMonth.getUTCFullYear(), firstOfMonth.getUTCMonth(), firstCalendarDay + index))
+  );
+}
+
 export function formatVietnamDateTime(value) {
   const date = value ? new Date(value) : null;
   return date && !Number.isNaN(date.getTime()) ? vietnamDateTimeFormatter.format(date) : "Chưa có thời gian";
