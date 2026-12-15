@@ -9,6 +9,7 @@ import { publishBookingEvent } from "../services/bookingEvents.js";
 import { sendBookingCreatedTelegramNotification } from "../services/telegramService.js";
 import { createBookingCaptchaChallenge, verifyBookingCaptcha } from "../utils/captcha.js";
 import {
+  MIN_CAPTCHA_AGE_MS,
   reserveBookingCooldown,
   validateBookingSubmissionTiming
 } from "../utils/bookingProtection.js";
@@ -186,6 +187,7 @@ router.get("/booking-captcha", captchaRateLimit, (request, response) => {
 
   return response.json({
     ...challenge,
+    minimumAgeMs: MIN_CAPTCHA_AGE_MS,
     proofOfWork: {
       challenge: challenge.token,
       difficulty: BOOKING_PROOF_OF_WORK_DIFFICULTY

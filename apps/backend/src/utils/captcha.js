@@ -40,7 +40,8 @@ export function createBookingCaptchaChallenge() {
 
   return {
     prompt: `${left} + ${right} = ?`,
-    token: `${encodedPayload}.${signature}`
+    token: `${encodedPayload}.${signature}`,
+    expiresInMs: CAPTCHA_TTL_MS
   };
 }
 

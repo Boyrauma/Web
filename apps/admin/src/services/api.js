@@ -466,22 +466,31 @@ export async function deleteCustomer(token, id) {
   }
 }
 
-export function connectBookingStream(token, { onMessage, onError }) {
+export function connectBookingStream(token, { onMessage, onReconnect }) {
   const controller = new AbortController();
-  let isClosed = false;
+  let retryTimer;
+  let retryDelay = 1000;
+  let hasConnected = false;
 
-  const streamPromise = apiFetch(`${API_URL}/admin/booking-events`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "text/event-stream"
-    },
-    signal: controller.signal
-  })
-    .then(async (response) => {
-      if (!response.ok || !response.body) {
-        const data = await readJsonResponse(response);
-        throw new Error(data?.message ?? "Không thể kết nối luồng booking");
+  async function connect() {
+    let connectedAt;
+    try {
+      const response = await apiFetch(`${API_URL}/admin/booking-events`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "text/event-stream"
+        },
+        signal: controller.signal
+      });
+      if (controller.signal.aborted || response.status === 401 || response.status === 403) return;
+      if (!response.ok || !response.body || !response.headers.get("Content-Type")?.includes("text/event-stream")) {
+        await response.body?.cancel();
+        throw new Error("Không thể kết nối luồng booking");
       }
+
+      connectedAt = Date.now();
+      if (hasConnected || retryDelay > 1000) onReconnect?.();
+      hasConnected = true;
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -504,14 +513,16 @@ export function connectBookingStream(token, { onMessage, onError }) {
           return;
         }
 
+        let event;
         try {
-          onMessage?.(JSON.parse(dataLines.join("\n")));
-        } catch (error) {
-          onError?.(error);
+          event = JSON.parse(dataLines.join("\n"));
+        } catch {
+          return;
         }
+        onMessage?.(event);
       };
 
-      while (!isClosed) {
+      while (!controller.signal.aborted) {
         const { done, value } = await reader.read();
 
         if (done) {
@@ -519,24 +530,27 @@ export function connectBookingStream(token, { onMessage, onError }) {
         }
 
         buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split("\n\n");
+        const chunks = buffer.split(/\r?\n\r?\n/);
         buffer = chunks.pop() ?? "";
 
         for (const chunk of chunks) {
           emitEvent(chunk);
         }
       }
-    })
-    .catch((error) => {
-      if (!isClosed && error.name !== "AbortError") {
-        onError?.(error);
-      }
-    });
+    } catch {
+      // A network/read failure uses the same retry path as a closed stream.
+    }
 
+    if (controller.signal.aborted) return;
+    if (connectedAt !== undefined && Date.now() - connectedAt >= 30000) retryDelay = 1000;
+    retryTimer = window.setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 30000);
+  }
+
+  void connect();
   return () => {
-    isClosed = true;
+    window.clearTimeout(retryTimer);
     controller.abort();
-    return streamPromise;
   };
 }
 

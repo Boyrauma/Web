@@ -30,7 +30,7 @@
     "Nhận xe riêng theo chuyến · Lịch trình theo nhu cầu · Phục vụ gia đình, doanh nghiệp và đoàn khách.";
 
   return (
-    <section className="hero-surface relative min-h-[680px] w-full overflow-hidden border-b border-[#c8ab74]/35">
+    <section className="hero-surface relative w-full overflow-hidden border-b border-[#c8ab74]/35">
       <div className="pointer-events-none absolute inset-0">
         {hasBackgroundImage ? (
           <img
@@ -48,29 +48,29 @@
         <div className="absolute bottom-[-80px] left-10 h-40 w-40 rounded-full bg-white/5 blur-3xl" />
       </div>
 
-      <div className="relative mx-auto flex min-h-[680px] w-full max-w-[1320px] items-center justify-center px-4 py-16 text-center sm:px-6 lg:py-24">
-        <div className="max-w-[920px]">
-          <h1 className="display-serif hero-fade-delay hero-text-strong text-[2.15rem] leading-[1.02] tracking-[-0.035em] text-white sm:text-[3.8rem] lg:text-[4.9rem]">
+      <div className="relative mx-auto flex min-h-[min(33rem,80svh)] w-full max-w-[1320px] items-center justify-center px-4 py-9 text-center sm:min-h-[680px] sm:px-6 sm:py-16 lg:py-24">
+        <div className="min-w-0 max-w-[920px]">
+          <h1 className="display-serif hero-fade-delay hero-text-strong break-words text-[length:clamp(1.75rem,7.5vw,2.15rem)] leading-[1.02] tracking-[-0.035em] text-white sm:text-[3.8rem] lg:text-[4.9rem]">
             {resolvedSiteName}
           </h1>
-          <p className="display-serif hero-fade-delay hero-text-strong mx-auto mt-5 max-w-[920px] text-[2.45rem] leading-[1.08] text-[#f6efe3] sm:text-[3.3rem] lg:text-[4rem]">
+          <p className="display-serif hero-fade-delay hero-text-strong mx-auto mt-3 max-w-[920px] break-words text-[length:clamp(1.9rem,8.7vw,2.45rem)] leading-[1.08] text-[#f6efe3] sm:mt-5 sm:text-[3.3rem] lg:text-[4rem]">
             {resolvedTitle}
           </p>
-          <div className="hero-fade-delay hero-text-soft mx-auto mt-7 max-w-[860px] space-y-4">
-            <p className="mx-auto max-w-[860px] text-base font-semibold leading-8 text-slate-100 sm:text-lg">
+          <div className="hero-fade-delay hero-text-soft mx-auto mt-5 max-w-[860px] space-y-3 sm:mt-7 sm:space-y-4">
+            <p className="mx-auto max-w-[860px] text-base font-semibold leading-6 text-slate-100 sm:text-lg sm:leading-7">
               Dịch vụ xe hợp đồng riêng, phục vụ tận nơi theo lịch trình của khách hàng.
             </p>
-            <p className="mx-auto max-w-[640px] text-base font-semibold leading-8 text-slate-100 sm:text-lg">
+            <p className="mx-auto max-w-[640px] break-words text-base font-semibold leading-6 text-slate-100 sm:text-lg sm:leading-7">
               {resolvedSubtitle}
             </p>
-            <p className="mx-auto max-w-[860px] text-base font-semibold leading-8 text-slate-100 sm:text-lg">
+            <p className="mx-auto max-w-[860px] text-base font-semibold leading-6 text-slate-100 sm:text-lg sm:leading-7">
               {trustLine}
             </p>
           </div>
-          <div className="hero-fade-delay-2 mt-10">
+          <div className="hero-fade-delay-2 mt-6 sm:mt-10">
             <a
               href={`tel:${hotline ?? "0979860498"}`}
-              className="hero-text-soft hotline-glow inline-flex rounded-full border border-[#d3b277]/30 bg-white/12 px-7 py-4 text-base font-extrabold uppercase tracking-[0.18em] text-white sm:text-lg"
+              className="hero-text-soft hotline-glow inline-flex rounded-full border border-[#d3b277]/30 bg-white/12 px-5 py-3 text-base font-extrabold uppercase tracking-[0.18em] text-white sm:px-7 sm:py-4 sm:text-lg"
             >
               Hotline: {hotline ?? "0979 860 498"}
             </a>

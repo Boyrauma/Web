@@ -90,11 +90,11 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bo
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#d6c19a]/[0.45] bg-[#f8f2e8]/95 backdrop-blur-xl">
-      <div className="site-shell mx-auto px-4 py-4 sm:px-6">
-        <div className="flex items-center justify-between gap-3 sm:gap-4">
-          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+      <div className="site-shell mx-auto px-2.5 py-3 sm:px-6 sm:py-4">
+        <div className="flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
             {logoUrl ? (
-              <div className="flex h-12 w-[4.25rem] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-premium sm:h-14 sm:w-20">
+              <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-premium sm:h-14 sm:w-20">
                 <img
                   src={logoUrl}
                   alt={displayName}
@@ -102,7 +102,7 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bo
                 />
               </div>
             ) : (
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#14233c] text-lg font-extrabold text-[#f6efe3] shadow-premium">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#14233c] text-lg font-extrabold text-[#f6efe3] shadow-premium sm:h-12 sm:w-12">
                 {displayName.charAt(0)}
               </div>
             )}
@@ -110,7 +110,7 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bo
               <p className="hidden truncate text-[11px] font-bold uppercase tracking-[0.3em] text-[#9a5c00] sm:block">
                 {resolvedTagline}
               </p>
-              <p className="truncate text-lg font-black uppercase text-[#14233c] sm:text-2xl">
+              <p className="text-balance break-words text-[length:clamp(0.9375rem,4.4vw,1.125rem)] font-extrabold uppercase leading-tight text-[#14233c] sm:truncate sm:text-2xl sm:leading-8">
                 {displayName}
               </p>
             </Link>
@@ -150,7 +150,7 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bo
 
           <a
             href={`tel:${hotline ?? "0979860498"}`}
-            className="hover-lift shrink-0 rounded-full bg-[#14233c] px-4 py-3 text-sm font-bold text-[#f6efe3] transition hover:bg-[#9a5c00] lg:hidden"
+            className="hover-lift shrink-0 rounded-full bg-[#14233c] px-3 py-3 text-sm font-bold text-[#f6efe3] transition hover:bg-[#9a5c00] sm:px-4 lg:hidden"
           >
             Gọi ngay
           </a>

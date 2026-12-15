@@ -2,7 +2,13 @@ import { Router } from "express";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { resolvePublicBaseUrl } from "../utils/publicBaseUrl.js";
-import { escapeHtml, fillReactRoot, renderHomePageContent, renderVehiclePageContent } from "../utils/seoPageContent.js";
+import {
+  escapeHtml,
+  fillReactRoot,
+  getHeroImageSource,
+  renderHomePageContent,
+  renderVehiclePageContent
+} from "../utils/seoPageContent.js";
 import { ensureDefaultSiteSettings, PUBLIC_SITE_SETTING_KEYS } from "../utils/siteSettings.js";
 
 const router = Router();
@@ -141,9 +147,8 @@ function renderHomeHtml({ template, settings, baseUrl }) {
     normalizeSentence(settings.hero_subtitle) ||
       "Dịch vụ thuê xe du lịch, cưới hỏi, sân bay và hợp đồng tại Thanh Hóa. Đặt xe nhanh, hỗ trợ rõ ràng, đúng giờ."
   );
-  const imageUrl = settings.hero_background_url
-    ? new URL(settings.hero_background_url, baseUrl).toString()
-    : new URL("/assets/xecountybonghoi.jpg", baseUrl).toString();
+  const heroImageSource = getHeroImageSource(settings.hero_background_url, baseUrl);
+  const imageUrl = new URL(heroImageSource || "/assets/xecountybonghoi.jpg", baseUrl).toString();
   const logoUrl = settings.logo_url
     ? new URL(settings.logo_url, baseUrl).toString()
     : new URL("/favicon.svg", baseUrl).toString();
@@ -183,9 +188,14 @@ function renderHomeHtml({ template, settings, baseUrl }) {
   html = setMeta(html, "name", "twitter:image", imageUrl);
   html = setMeta(html, "name", "twitter:image:alt", `Ảnh dịch vụ của ${siteName}`);
   html = setCanonical(html, canonicalUrl);
-  html = setHeroImagePreload(html, settings.hero_background_url);
+  html = setHeroImagePreload(html, heroImageSource);
 
-  return fillReactRoot(setStructuredData(html, schema), renderHomePageContent(settings, baseUrl));
+  return fillReactRoot(setStructuredData(html, schema), renderHomePageContent(settings, baseUrl), {
+    "site-name": siteName,
+    "hero-title": settings.hero_title,
+    "hero-subtitle": settings.hero_subtitle,
+    "hero-background-url": heroImageSource
+  });
 }
 
 function renderVehicleHtml({ template, vehicle, requestedSlug, settings, baseUrl, isNotFound }) {

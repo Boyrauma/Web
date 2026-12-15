@@ -52,13 +52,12 @@ export default function BookingSection({
   const isBackgroundVerificationPreparing =
     !captchaState.initialized ||
     captchaState.loading ||
-    captchaState.proofLoading ||
     !captchaState.token ||
     !captchaState.proofNonce;
   const isWaitingForTurnstile = turnstileState.enabled && !turnstileState.token;
   const verificationError =
     (isWaitingForTurnstile && turnstileState.error) ||
-    (captchaState.initialized && !captchaState.proofLoading && captchaState.proofError);
+    (!captchaState.loading && captchaState.proofError);
   const isSubmitDisabled =
     submitState.loading || isBackgroundVerificationPreparing || isWaitingForTurnstile;
   const minimumTripDate = getMinimumBookingDate();

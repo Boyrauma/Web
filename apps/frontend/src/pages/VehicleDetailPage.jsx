@@ -180,7 +180,7 @@ export default function VehicleDetailPage() {
             <p className="text-sm font-bold uppercase tracking-[0.24em] text-brand-amber">
               Không tìm thấy xe
             </p>
-            <h1 className="mt-3 text-3xl font-black text-brand-navy">
+            <h1 className="mt-3 text-3xl font-extrabold text-brand-navy">
               Dòng xe này hiện không còn hiển thị
             </h1>
             <p className="mx-auto mt-4 max-w-2xl text-slate-600">

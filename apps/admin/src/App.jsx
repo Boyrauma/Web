@@ -962,18 +962,43 @@ export default function App() {
   useEffect(() => {
     if (!token || !adminHasPermission(currentAdmin, "bookings.manage")) return undefined;
 
+    let reconcilingEvents;
     const disconnect = connectBookingStream(token, {
       onMessage: (event) => {
+        if (event?.booking?.id) reconcilingEvents?.set(event.booking.id, event);
         applyBookingRealtimeEvent(event);
       },
-      onError: async () => {
-        try {
-          await reloadBookingRealtimeData();
-        } catch {}
+      onReconnect: () => {
+        const pendingEvents = new Map();
+        const tabRequestId = tabLoadRequestRef.current;
+        reconcilingEvents = pendingEvents;
+        setBookingPageRevision((revision) => revision + 1);
+
+        const freshDashboard = adminHasPermission(currentAdmin, "dashboard.view")
+          ? fetchAdminDashboard(token)
+          : Promise.resolve(null);
+        void Promise.allSettled([fetchAdminBookings(token), freshDashboard]).then(([bookingsResult, dashboardResult]) => {
+          if (reconcilingEvents !== pendingEvents) return;
+          reconcilingEvents = undefined;
+
+          if (tabRequestId !== tabLoadRequestRef.current) return;
+          if (bookingsResult.status === "fulfilled") {
+            const byId = new Map(bookingsResult.value.map((booking) => [booking.id, booking]));
+            for (const [id, event] of pendingEvents) {
+              if (event.type === "booking.deleted") byId.delete(id);
+              if (["booking.created", "booking.updated"].includes(event.type)) byId.set(id, event.booking);
+            }
+            setBookings(sortBookingsByCreatedAt([...byId.values()]));
+          }
+          if (!pendingEvents.size && dashboardResult.status === "fulfilled" && dashboardResult.value) {
+            setDashboard(dashboardResult.value);
+          }
+        });
       }
     });
 
     return () => {
+      reconcilingEvents = undefined;
       disconnect?.();
       window.clearTimeout(dashboardRefreshTimer.current);
     };
@@ -1326,34 +1351,6 @@ export default function App() {
     if (activeTab === "customers") setCustomerPageRevision((revision) => revision + 1);
     if (activeTab === "trips") setTripPageRevision((revision) => revision + 1);
     await loadAdminTabData(activeTab, { force: true });
-  }
-
-  async function reloadBookingRealtimeData() {
-    if (!token) return;
-
-    const [dashboardData, activityLogData, bookingData, customerData, reminderData] = await Promise.all([
-      adminHasPermission(currentAdmin, "dashboard.view")
-        ? fetchAdminDashboard(token)
-        : Promise.resolve(null),
-      adminHasPermission(currentAdmin, "activity_logs.view")
-        ? fetchActivityLogs(token, { limit: 50 })
-        : Promise.resolve([]),
-      adminHasPermission(currentAdmin, "bookings.manage")
-        ? fetchAdminBookings(token)
-        : Promise.resolve([]),
-      adminHasPermission(currentAdmin, "customers.manage")
-        ? fetchCustomers(token)
-        : Promise.resolve([]),
-      adminHasPermission(currentAdmin, "reminders.manage")
-        ? fetchReminders(token, "all")
-        : Promise.resolve([])
-    ]);
-
-    setDashboard(dashboardData);
-    setActivityLogs(activityLogData);
-    setBookings(bookingData);
-    setCustomers(customerData);
-    setReminders(reminderData);
   }
 
   async function reloadNotificationLogs() {

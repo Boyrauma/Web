@@ -21,7 +21,7 @@ export default function NotFoundPage() {
         <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-brand-amber">
           Nhà xe Định Dung
         </p>
-        <h1 className="mt-3 text-3xl font-black text-brand-navy sm:text-4xl">
+        <h1 className="mt-3 text-3xl font-extrabold text-brand-navy sm:text-4xl">
           Không tìm thấy trang
         </h1>
         <p className="mt-4 text-base leading-7 text-brand-slate">

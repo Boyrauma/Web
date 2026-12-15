@@ -3,7 +3,7 @@ const recentPhoneSubmissionStore = new Map();
 
 const IP_COOLDOWN_MS = 30 * 1000;
 const PHONE_COOLDOWN_MS = 2 * 60 * 1000;
-const MIN_CAPTCHA_AGE_MS = 4000;
+export const MIN_CAPTCHA_AGE_MS = 4000;
 const STORE_TTL_MS = Math.max(IP_COOLDOWN_MS, PHONE_COOLDOWN_MS) * 2;
 
 function getClientIp(request) {

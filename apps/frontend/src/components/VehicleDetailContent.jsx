@@ -306,7 +306,7 @@ function VehicleOverview({ vehicle, hotline, bookingHref, embedded }) {
           {categoryName}
         </p>
       ) : null}
-      <Heading className="mt-1.5 break-words text-3xl font-black leading-tight text-brand-navy sm:text-4xl">{vehicle.name}</Heading>
+      <Heading className="mt-1.5 break-words text-3xl font-extrabold leading-tight text-brand-navy sm:text-4xl">{vehicle.name}</Heading>
       <div className="mt-1.5 flex flex-wrap gap-2">
         <span className="inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-brand-navy">
           {vehicle.seatCount} chỗ

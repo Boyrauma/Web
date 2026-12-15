@@ -146,7 +146,7 @@ export default function VehicleGalleryLightbox({
             <p className="text-[11px] font-bold uppercase tracking-[0.34em] text-brand-gold">
               Bộ ảnh đội xe
             </p>
-            <h3 className="mt-2 text-2xl font-black text-white sm:text-3xl">{title}</h3>
+            <h3 className="mt-2 text-2xl font-extrabold text-white sm:text-3xl">{title}</h3>
             <p className="mt-2 max-w-2xl text-sm text-slate-300 sm:text-[15px]">
               Xem ảnh ở kích thước lớn để đối chiếu kiểu xe, không gian và tình trạng thực tế.
             </p>

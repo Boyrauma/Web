@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import BookingSection, { getMinimumBookingDate } from "../components/BookingSection";
 import FleetSection from "../components/FleetSection";
@@ -101,18 +101,19 @@ function buildTurnstileState(captcha, resetKey) {
   };
 }
 
-function buildFallbackTurnstileState(resetKey) {
-  return {
-    enabled: false,
-    siteKey: "",
-    token: "",
-    error: "",
-    resetKey: resetKey + 1
-  };
-}
-
 const SHOWCASE_PRIORITY_SLUGS = ["vinfat-lux-a2-0", "santafe"];
 const BOOKING_NOTE_MAX_LENGTH = 2000;
+const CAPTCHA_FALLBACK_LIFETIME_MS = 10 * 60 * 1000;
+const CAPTCHA_REFRESH_MARGIN_MS = 15_000;
+const EMPTY_CAPTCHA = {
+  initialized: false,
+  loading: false,
+  token: "",
+  answer: "",
+  proofNonce: "",
+  expiresAt: 0,
+  proofError: ""
+};
 
 export function orderShowcaseVehicles(vehicles) {
   const prioritizedVehicles = SHOWCASE_PRIORITY_SLUGS.flatMap((slug) => {
@@ -139,7 +140,7 @@ export function orderShowcaseVehicles(vehicles) {
   return [...prioritizedVehicles, ...remainingVehicles];
 }
 
-export default function HomePage() {
+export default function HomePage({ initialSiteSettings = [] }) {
   const location = useLocation();
   const { search } = location;
   const showcaseVehicleSlug = getShowcaseVehicleSlug(location);
@@ -154,7 +155,9 @@ export default function HomePage() {
   const showcasePanelRef = useRef(null);
   const bookingSubmissionRef = useRef(null);
   const bookingInFlightRef = useRef(false);
-  const [siteSettings, setSiteSettings] = useState([]);
+  const captchaRequestRef = useRef(null);
+  const mountedRef = useRef(false);
+  const [siteSettings, setSiteSettings] = useState(initialSiteSettings);
   const [services, setServices] = useState([]);
   const [vehicleCategories, setVehicleCategories] = useState([]);
   const [selectedVehicleSlug, setSelectedVehicleSlug] = useState(null);
@@ -175,24 +178,12 @@ export default function HomePage() {
     dropoffLocation: "",
     vehicleSlug: bookingVehicleSlug ?? "",
     note: "",
-    captchaAnswer: "",
     website: ""
   });
   const [submitState, setSubmitState] = useState({ loading: false, message: "", error: "" });
   const [fieldErrors, setFieldErrors] = useState({});
   const [shouldPrepareBooking, setShouldPrepareBooking] = useState(false);
-  const [captchaState, setCaptchaState] = useState({
-    initialized: false,
-    loading: false,
-    prompt: "",
-    token: "",
-    proofChallenge: "",
-    proofDifficulty: 0,
-    proofNonce: "",
-    proofLoading: false,
-    proofReady: false,
-    proofError: ""
-  });
+  const [captchaState, setCaptchaState] = useState(EMPTY_CAPTCHA);
   const [turnstileState, setTurnstileState] = useState({
     enabled: false,
     siteKey: "",
@@ -200,6 +191,71 @@ export default function HomePage() {
     error: "",
     resetKey: 0
   });
+  const turnstileRef = useRef(turnstileState);
+  const updateTurnstile = useCallback((update) => {
+    turnstileRef.current = update(turnstileRef.current);
+    setTurnstileState(turnstileRef.current);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const refreshCaptcha = useCallback(async ({ preserveTurnstile = false } = {}) => {
+    if (captchaRequestRef.current) return captchaRequestRef.current;
+    setCaptchaState({ ...EMPTY_CAPTCHA, initialized: true, loading: true });
+
+    async function loadVerification() {
+      const requestedAt = Date.now();
+      try {
+        const captcha = await fetchBookingCaptcha();
+        if (!mountedRef.current) return null;
+        const readyAt = Date.now() + (captcha.minimumAgeMs ?? 0);
+        const expiresAt = requestedAt + (captcha.expiresInMs ?? CAPTCHA_FALLBACK_LIFETIME_MS);
+        updateTurnstile((current) => {
+          const next = buildTurnstileState(captcha, current.resetKey);
+          return preserveTurnstile && current.enabled === next.enabled && current.siteKey === next.siteKey
+            ? current
+            : next;
+        });
+
+        const answer = deriveCaptchaAnswer(captcha);
+        const { challenge, difficulty } = captcha.proofOfWork ?? {};
+        if (!answer || !challenge || !difficulty) {
+          throw new Error("Không thể tải xác thực đặt xe. Vui lòng thử lại.");
+        }
+        const proofNonce = await solveProofOfWork({ challenge, difficulty });
+        const remainingWait = readyAt - Date.now();
+        if (remainingWait > 0) await new Promise((resolve) => window.setTimeout(resolve, remainingWait));
+        if (!mountedRef.current) return null;
+        if (expiresAt <= Date.now()) {
+          throw new Error("Phiên xác thực đã hết hạn. Vui lòng thử xác thực lại.");
+        }
+
+        const verification = { ...EMPTY_CAPTCHA, initialized: true, token: captcha.token, answer, proofNonce, expiresAt };
+        setCaptchaState(verification);
+        return verification;
+      } catch (error) {
+        if (mountedRef.current) {
+          setCaptchaState({
+            ...EMPTY_CAPTCHA,
+            initialized: true,
+            proofError: error?.message || "Không thể tải xác thực đặt xe. Vui lòng thử lại."
+          });
+        }
+        return null;
+      }
+    }
+
+    const request = loadVerification();
+    captchaRequestRef.current = request;
+    try {
+      return await request;
+    } finally {
+      captchaRequestRef.current = null;
+    }
+  }, [updateTurnstile]);
 
   useEffect(() => {
     const previousSlug = previousBookingVehicleSlug.current;
@@ -308,119 +364,8 @@ export default function HomePage() {
   }, [shouldPrepareBooking]);
 
   useEffect(() => {
-    if (!shouldPrepareBooking) {
-      return undefined;
-    }
-
-    let ignore = false;
-
-    async function loadCaptcha() {
-      setCaptchaState((current) => ({
-        ...current,
-        initialized: true,
-        loading: true,
-        proofError: ""
-      }));
-
-      try {
-        const captcha = await fetchBookingCaptcha();
-
-        if (!ignore) {
-          const derivedCaptchaAnswer = deriveCaptchaAnswer(captcha);
-
-          setCaptchaState({
-            initialized: true,
-            loading: false,
-            prompt: captcha.prompt,
-            token: captcha.token,
-            proofChallenge: captcha.proofOfWork?.challenge ?? "",
-            proofDifficulty: Number(captcha.proofOfWork?.difficulty ?? 0),
-            proofNonce: "",
-            proofLoading: true,
-            proofReady: false,
-            proofError: ""
-          });
-          setFormData((current) => ({
-            ...current,
-            captchaAnswer: derivedCaptchaAnswer
-          }));
-          setTurnstileState((current) => buildTurnstileState(captcha, current.resetKey));
-        }
-      } catch (error) {
-        if (!ignore) {
-          setCaptchaState({
-            initialized: true,
-            loading: false,
-            prompt: "",
-            token: "",
-            proofChallenge: "",
-            proofDifficulty: 0,
-            proofNonce: "",
-            proofLoading: false,
-            proofReady: false,
-            proofError: error?.message || "Không thể tải xác thực đặt xe. Vui lòng thử lại."
-          });
-          setTurnstileState((current) => buildFallbackTurnstileState(current.resetKey));
-        }
-      }
-    }
-
-    loadCaptcha();
-
-    return () => {
-      ignore = true;
-    };
-  }, [shouldPrepareBooking]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function runProofOfWork() {
-      if (!captchaState.token || !captchaState.proofChallenge || !captchaState.proofDifficulty) {
-        return;
-      }
-
-      try {
-        const proofNonce = await solveProofOfWork({
-          challenge: captchaState.proofChallenge,
-          difficulty: captchaState.proofDifficulty
-        });
-
-        if (!cancelled) {
-          setCaptchaState((current) => ({
-            ...current,
-            proofNonce,
-            proofLoading: false,
-            proofReady: true,
-            proofError: ""
-          }));
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setCaptchaState((current) => ({
-            ...current,
-            proofNonce: "",
-            proofLoading: false,
-            proofReady: false,
-            proofError: error.message
-          }));
-        }
-      }
-    }
-
-    if (captchaState.proofLoading) {
-      runProofOfWork();
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    captchaState.proofChallenge,
-    captchaState.proofDifficulty,
-    captchaState.proofLoading,
-    captchaState.token
-  ]);
+    if (shouldPrepareBooking) void refreshCaptcha();
+  }, [refreshCaptcha, shouldPrepareBooking]);
 
   const settingsMap = useMemo(
     () => Object.fromEntries(siteSettings.map((item) => [item.key, item.value])),
@@ -538,60 +483,6 @@ export default function HomePage() {
     setSelectedImageUrl("");
   }
 
-  async function refreshCaptcha() {
-    setCaptchaState((current) => ({
-      ...current,
-      initialized: true,
-      loading: true,
-      prompt: "",
-      token: "",
-      proofChallenge: "",
-      proofDifficulty: 0,
-      proofNonce: "",
-      proofLoading: true,
-      proofReady: false,
-      proofError: ""
-    }));
-    setTurnstileState((current) => buildFallbackTurnstileState(current.resetKey));
-
-    try {
-      const captcha = await fetchBookingCaptcha();
-      const derivedCaptchaAnswer = deriveCaptchaAnswer(captcha);
-
-      setCaptchaState({
-        initialized: true,
-        loading: false,
-        prompt: captcha.prompt,
-        token: captcha.token,
-        proofChallenge: captcha.proofOfWork?.challenge ?? "",
-        proofDifficulty: Number(captcha.proofOfWork?.difficulty ?? 0),
-        proofNonce: "",
-        proofLoading: true,
-        proofReady: false,
-        proofError: ""
-      });
-      setFormData((current) => ({
-        ...current,
-        captchaAnswer: derivedCaptchaAnswer
-      }));
-      setTurnstileState((current) => buildTurnstileState(captcha, current.resetKey));
-    } catch (error) {
-      setCaptchaState({
-        initialized: true,
-        loading: false,
-        prompt: "",
-        token: "",
-        proofChallenge: "",
-        proofDifficulty: 0,
-        proofNonce: "",
-        proofLoading: false,
-        proofReady: false,
-        proofError: error?.message || "Không thể tải xác thực đặt xe. Vui lòng thử lại."
-      });
-      setTurnstileState((current) => buildFallbackTurnstileState(current.resetKey));
-    }
-  }
-
   function handleChange(event) {
     const { name, value } = event.target;
     setFieldErrors((current) => {
@@ -612,7 +503,7 @@ export default function HomePage() {
   }
 
   function handleTurnstileTokenChange(token) {
-    setTurnstileState((current) => ({
+    updateTurnstile((current) => ({
       ...current,
       token,
       error: token ? "" : current.error
@@ -620,7 +511,7 @@ export default function HomePage() {
   }
 
   function handleTurnstileError(errorMessage) {
-    setTurnstileState((current) => ({
+    updateTurnstile((current) => ({
       ...current,
       token: "",
       error: errorMessage
@@ -658,25 +549,21 @@ export default function HomePage() {
     return errors;
   }
 
-  function getBookingVerificationError() {
-    if (!captchaState.token) {
-      return "Không thể tải captcha. Vui lòng thử lại sau ít phút.";
-    }
-
-    if (!formData.captchaAnswer) {
-      return "Hệ thống xác thực chưa sẵn sàng. Vui lòng thử lại.";
-    }
-
-    if (captchaState.proofLoading) {
+  function getBookingVerificationError(verification, currentTurnstile) {
+    if (verification.loading) {
       return "Hệ thống đang hoàn tất xác thực chống bot. Vui lòng chờ thêm một chút.";
     }
 
-    if (!captchaState.proofNonce) {
-      return captchaState.proofError || "Xác thực chống bot chưa sẵn sàng. Vui lòng thử lại.";
+    if (!verification.token) {
+      return "Không thể tải captcha. Vui lòng thử lại sau ít phút.";
     }
 
-    if (turnstileState.enabled && !turnstileState.token) {
-      return turnstileState.error || "Vui lòng hoàn tất xác thực Cloudflare trước khi gửi.";
+    if (!verification.answer || !verification.proofNonce) {
+      return "Hệ thống xác thực chưa sẵn sàng. Vui lòng thử lại.";
+    }
+
+    if (currentTurnstile.enabled && !currentTurnstile.token) {
+      return currentTurnstile.error || "Vui lòng hoàn tất xác thực Cloudflare trước khi gửi.";
     }
 
     return "";
@@ -736,29 +623,42 @@ export default function HomePage() {
       return;
     }
 
-    const verificationError = getBookingVerificationError();
-    if (verificationError) {
-      setSubmitState({ loading: false, message: "", error: verificationError });
-      return;
-    }
-
     const detailsKey = JSON.stringify(bookingDetails);
     bookingInFlightRef.current = true;
     setSubmitState({ loading: true, message: "", error: "" });
+    let submitted = false;
 
     try {
+      const needsRefresh = captchaState.expiresAt > 0 &&
+        captchaState.expiresAt - Date.now() <= CAPTCHA_REFRESH_MARGIN_MS;
+      const verification = needsRefresh
+        ? await refreshCaptcha({ preserveTurnstile: true })
+        : captchaState;
+      if (!mountedRef.current) return;
+      if (!verification) {
+        setSubmitState({ loading: false, message: "", error: "" });
+        return;
+      }
+      const currentTurnstile = turnstileRef.current;
+      const verificationError = getBookingVerificationError(verification, currentTurnstile);
+      if (verificationError) {
+        setSubmitState({ loading: false, message: "", error: verificationError });
+        return;
+      }
+
       // Verification tokens change on retry. The request ID follows only the trip details.
       if (bookingSubmissionRef.current?.detailsKey !== detailsKey) {
         bookingSubmissionRef.current = { detailsKey, id: createBookingSubmissionId() };
       }
 
+      submitted = true;
       await createBookingRequest({
         ...bookingDetails,
         submissionId: bookingSubmissionRef.current.id,
-        bookingCaptchaToken: captchaState.token,
-        bookingCaptchaAnswer: formData.captchaAnswer.trim(),
-        bookingProofNonce: captchaState.proofNonce,
-        turnstileToken: turnstileState.token,
+        bookingCaptchaToken: verification.token,
+        bookingCaptchaAnswer: verification.answer,
+        bookingProofNonce: verification.proofNonce,
+        turnstileToken: currentTurnstile.token,
         website: formData.website
       });
       bookingSubmissionRef.current = null;
@@ -776,7 +676,6 @@ export default function HomePage() {
         pickupLocation: "",
         dropoffLocation: "",
         note: "",
-        captchaAnswer: "",
         website: ""
       }));
     } catch (error) {
@@ -785,14 +684,10 @@ export default function HomePage() {
         message: "",
         error: error?.message || "Không thể gửi yêu cầu lúc này."
       });
-      setFormData((current) => ({
-        ...current,
-        captchaAnswer: ""
-      }));
     } finally {
       bookingInFlightRef.current = false;
+      if (submitted && mountedRef.current) void refreshCaptcha();
     }
-    await refreshCaptcha();
   }
 
   return (
@@ -853,7 +748,7 @@ export default function HomePage() {
           turnstileState={turnstileState}
           handleTurnstileTokenChange={handleTurnstileTokenChange}
           handleTurnstileError={handleTurnstileError}
-          handleCaptchaRetry={refreshCaptcha}
+          handleCaptchaRetry={() => { void refreshCaptcha(); }}
           handleChange={handleChange}
           handleSubmit={handleSubmit}
         />

@@ -158,7 +158,7 @@ function ScrollToTop() {
   return null;
 }
 
-export default function App() {
+export default function App({ initialSiteSettings } = {}) {
   return (
     <BrowserRouter>
       <a href="#main-content" className="skip-link">
@@ -166,7 +166,7 @@ export default function App() {
       </a>
       <ScrollToTop />
       <Routes>
-        <Route path="/" element={<HomePage />} />
+        <Route path="/" element={<HomePage initialSiteSettings={initialSiteSettings} />} />
         <Route
           path="/xe/:slug"
           element={

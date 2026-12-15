@@ -198,6 +198,41 @@ describe("Booking from a vehicle detail page", () => {
     expect(screen.getByLabelText("Số điện thoại").value).toBe("0900000000");
   });
 
+  it("refreshes expired verification and sends the booking from the same click", async () => {
+    fetchBookingCaptcha.mockClear();
+    renderBookingRoutes(`/?xe=${vehicle.slug}#booking`);
+    fillBookingTrip();
+    const noteField = screen.getByRole("textbox", { name: "Ghi chú" });
+    fireEvent.change(noteField, { target: { value: "Đón lúc 7 giờ" } });
+    const submit = await screen.findByRole("button", { name: "Gửi lịch xe" });
+    expect(submit.disabled).toBe(false);
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60 * 1000);
+    let resolveVerification;
+    fetchBookingCaptcha.mockReturnValueOnce(new Promise((resolve) => { resolveVerification = resolve; }));
+    fireEvent.click(submit);
+    fireEvent.submit(screen.getByRole("form", { name: "Đặt lịch xe" }));
+
+    expect(fetchBookingCaptcha).toHaveBeenCalledTimes(2);
+    expect(createBookingRequest).not.toHaveBeenCalled();
+    expect(noteField.value).toBe("Đón lúc 7 giờ");
+
+    const freshToken = `${window.btoa(JSON.stringify({ left: 1, right: 2 }))}.fresh`;
+    await act(async () => {
+      resolveVerification({
+        token: freshToken,
+        expiresInMs: 600_000,
+        proofOfWork: { challenge: "fresh-test", difficulty: 1 }
+      });
+    });
+
+    await screen.findByText("Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.");
+    expect(createBookingRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      bookingCaptchaToken: freshToken,
+      note: "Mẫu xe mong muốn: VinFast Lux A2.0\nĐón lúc 7 giờ"
+    }));
+  });
+
   it("leaves the vehicle unselected for an unknown booking URL", async () => {
     renderBookingRoutes("/?xe=unknown#booking");
     await screen.findByRole("heading", { name: vehicle.name });
