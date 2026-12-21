@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+FROM node:22.24.0-alpine AS build
+RUN apk --no-cache upgrade
 WORKDIR /app
 ARG VITE_BASE_PATH=/
 ENV VITE_BASE_PATH=${VITE_BASE_PATH}
@@ -13,7 +14,8 @@ COPY apps/admin ./apps/admin
 WORKDIR /app/apps/admin
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30.9-alpine
+RUN apk --no-cache upgrade
 COPY --from=build /app/apps/admin/dist /usr/share/nginx/html
 COPY infra/nginx/admin.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80

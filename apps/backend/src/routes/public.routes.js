@@ -83,6 +83,7 @@ const bookingSchema = z.object({
     })
     .refine((value) => Number.isInteger(value) && value > 0 && value <= 200),
   note: z.string().trim().max(2000).optional().nullable(),
+  requestedVehicleSlug: z.string().trim().min(1).max(200).optional(),
   submissionId: z.uuid().optional(),
   bookingCaptchaToken: z.string().min(1).max(512),
   bookingCaptchaAnswer: z.union([z.string().max(16), z.number()]),
@@ -107,7 +108,8 @@ function getPublicSubmissionKey(data) {
     data.dropoffLocation,
     data.tripDate,
     data.passengerCount,
-    data.note || null
+    data.note || null,
+    ...(data.requestedVehicleSlug ? [data.requestedVehicleSlug] : [])
   ])).digest("hex");
 }
 
@@ -269,6 +271,16 @@ router.post("/booking-requests", bookingRateLimit, asyncHandler(async (request, 
     });
   }
 
+  const requestedVehicle = parsed.data.requestedVehicleSlug
+    ? await prisma.vehicle.findFirst({
+        where: { slug: parsed.data.requestedVehicleSlug, isPublished: true, category: { isPublished: true } },
+        select: { name: true }
+      })
+    : null;
+  if (parsed.data.requestedVehicleSlug && !requestedVehicle) {
+    return response.status(400).json({ message: "Mẫu xe này hiện không còn hiển thị. Vui lòng chọn lại xe." });
+  }
+
   const cooldownValidation = reserveBookingCooldown(request, parsed.data.phoneNumber);
 
   if (!cooldownValidation.ok) {
@@ -290,6 +302,7 @@ router.post("/booking-requests", bookingRateLimit, asyncHandler(async (request, 
       pickupLocation: parsed.data.pickupLocation,
       dropoffLocation: parsed.data.dropoffLocation,
       passengerCount: parsed.data.passengerCount,
+      requestedVehicleName: requestedVehicle?.name ?? null,
       note: parsed.data.note ?? null,
       publicSubmissionKey,
       tripDate,

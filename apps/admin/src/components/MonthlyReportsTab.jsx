@@ -694,7 +694,7 @@ export default function MonthlyReportsTab({
                     <td className="px-4 py-3 text-admin-steel">{formatDateTime(trip.tripDate)}</td>
                     <td className="px-4 py-3 text-admin-steel">{trip.vehicle?.name || "Chưa gán xe"}</td>
                     <td className="px-4 py-3 text-admin-steel">{trip.driver?.fullName || "Chưa gán tài xế"}</td>
-                    <td className="px-4 py-3 text-admin-steel">{trip.bookings?.length ?? 0}</td>
+                    <td className="px-4 py-3 text-admin-steel">{trip._count?.bookings ?? trip.bookings?.length ?? 0}</td>
                     <td className="px-4 py-3 text-admin-steel">{trip.status}</td>
                   </tr>
                 ))}

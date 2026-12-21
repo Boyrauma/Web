@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+FROM node:22.24.0-alpine AS build
+RUN apk --no-cache upgrade
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -11,7 +12,8 @@ COPY apps/frontend ./apps/frontend
 WORKDIR /app/apps/frontend
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30.9-alpine
+RUN apk --no-cache upgrade
 COPY --from=build /app/apps/frontend/dist /usr/share/nginx/html
 COPY infra/nginx/frontend.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80

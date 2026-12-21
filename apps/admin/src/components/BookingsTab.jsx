@@ -151,6 +151,7 @@ export default function BookingsTab({
         "So dien thoai",
         "Ngay di",
         "Trang thai",
+        "Xe khach chon",
         "Phan cong",
         "Xe",
         "Tai xe",
@@ -165,6 +166,7 @@ export default function BookingsTab({
         booking.phoneNumber,
         formatBookingTripDate(booking),
         getBookingStatusLabel(booking.status),
+        booking.requestedVehicleName,
         booking.assignedVehicleId && booking.assignedDriverId
           ? "Da gan du"
           : booking.assignedVehicleId || booking.assignedDriverId
@@ -545,6 +547,11 @@ export default function BookingsTab({
                       </div>
                     </div>
 
+                    {booking.requestedVehicleName ? (
+                      <p className="mt-3 text-sm font-semibold text-admin-ink">
+                        Xe khách chọn: {booking.requestedVehicleName}
+                      </p>
+                    ) : null}
                     {booking.note ? (
                       <p className="mt-4 rounded-[0.9rem] bg-white px-4 py-3 text-sm text-admin-steel">
                         {booking.note}

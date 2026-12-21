@@ -139,10 +139,10 @@ describe("Booking from a vehicle detail page", () => {
   });
 
   it.each([
-    ["keeps", vehicle.slug, "Mẫu xe mong muốn: VinFast Lux A2.0\nĐón lúc 7 giờ"],
-    ["changes", alternativeVehicle.slug, "Mẫu xe mong muốn: Hyundai Santa Fe\nĐón lúc 7 giờ"],
-    ["clears", "", "Đón lúc 7 giờ"]
-  ])("preserves the note when the customer %s their vehicle selection", async (_action, model, note) => {
+    ["keeps", vehicle.slug],
+    ["changes", alternativeVehicle.slug],
+    ["clears", ""]
+  ])("preserves the note when the customer %s their vehicle selection", async (_action, model) => {
     renderBookingRoutes(`/xe/${vehicle.slug}`);
     const detail = within(screen.getByRole("main"));
     const bookingLink = await detail.findByRole("link", { name: "Đặt lịch", exact: true });
@@ -156,7 +156,7 @@ describe("Booking from a vehicle detail page", () => {
     const noteField = screen.getByRole("textbox", { name: "Ghi chú" });
     await waitFor(() => expect(select.value).toBe(vehicle.slug));
     expect(noteField.value).toBe("");
-    expect(noteField.maxLength).toBe(2000 - `Mẫu xe mong muốn: ${vehicle.name}\n`.length);
+    expect(noteField.maxLength).toBe(2000);
     fireEvent.change(select, { target: { value: model } });
     fireEvent.change(noteField, { target: { value: "Đón lúc 7 giờ" } });
 
@@ -166,7 +166,9 @@ describe("Booking from a vehicle detail page", () => {
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
 
-    await waitFor(() => expect(createBookingRequest).toHaveBeenCalledWith(expect.objectContaining({ note })));
+    await waitFor(() => expect(createBookingRequest).toHaveBeenCalledWith(expect.objectContaining({
+      note: "Đón lúc 7 giờ", requestedVehicleSlug: model || undefined
+    })));
     await screen.findByText("Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.");
     expect(noteField.value).toBe("");
   });
@@ -229,7 +231,8 @@ describe("Booking from a vehicle detail page", () => {
     await screen.findByText("Yêu cầu đã được gửi. Chúng tôi sẽ liên hệ sớm.");
     expect(createBookingRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       bookingCaptchaToken: freshToken,
-      note: "Mẫu xe mong muốn: VinFast Lux A2.0\nĐón lúc 7 giờ"
+      requestedVehicleSlug: vehicle.slug,
+      note: "Đón lúc 7 giờ"
     }));
   });
 
@@ -458,6 +461,24 @@ describe("HomePage vehicle showcase", () => {
     }
   });
 
+  it("follows the selected model in the sticky shortcut and suggests without forcing a change", async () => {
+    renderShowcaseRoutes("/");
+    const showcase = within(document.getElementById("showcase-xe"));
+    fireEvent.click(await showcase.findByRole("button", { name: /Hyundai Santa Fe/ }));
+    const sticky = screen.getAllByRole("link", { name: "Đặt lịch" }).find((el) => !el.closest("main, header"));
+    fireEvent.click(sticky);
+    fireEvent.click(showcase.getByRole("button", { name: /VinFast Lux/ }));
+    expect(sticky.getAttribute("href")).toBe("/?xe=vinfat-lux-a2-0#booking");
+    fireEvent.click(sticky);
+    const select = screen.getByRole("combobox", { name: "Mẫu xe mong muốn" });
+    fireEvent.change(screen.getByLabelText("Số người"), { target: { value: "6" } });
+    expect(screen.getByText(/tham khảo Hyundai Santa Fe/)).toBeTruthy();
+    expect(select.value).toBe(vinfast.slug);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(screen.queryByText(/tham khảo Hyundai Santa Fe/)).toBeNull();
+    expect(sticky.getAttribute("href")).toBe("/#booking");
+  });
+
   it("updates the requested vehicle without discarding the booking draft", async () => {
     renderShowcaseRoutes("/");
 
@@ -504,6 +525,7 @@ describe("HomePage vehicle showcase", () => {
 
     try {
       expect(await screen.findByRole("heading", { name: santafe.name, level: 1 })).toBeTruthy();
+      expect(document.title).toBe("Hyundai Santa Fe 7 chỗ | Nhà xe Định Dung");
       const details = within(screen.getByRole("main"));
       expect(within(details.getByRole("region", { name: "Chuyến đi phù hợp" })).getByText("Chuyến đi gia đình"))
         .toBeTruthy();

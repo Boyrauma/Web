@@ -412,7 +412,11 @@ export default function App() {
   const todayKey = useVietnamToday();
   const tripAlertActionRef = useRef(false);
   const [updatingTripAlertId, setUpdatingTripAlertId] = useState("");
-  const activeTabDay = DAILY_ADMIN_TAB_IDS.has(activeTab) ? todayKey : "";
+  const [calendarMode, setCalendarMode] = useState("week");
+  const [calendarDay, setCalendarDay] = useState("");
+  const calendarKey = `${calendarMode}:${calendarDay || todayKey}`;
+  const activeTabDay = activeTab === "dispatch-calendar" ? calendarKey : DAILY_ADMIN_TAB_IDS.has(activeTab) ? todayKey : "";
+  const bookingSnapshotRef = useRef(null);
   const [token, setToken] = useState(() => getStoredToken());
   const [currentAdmin, setCurrentAdmin] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -530,7 +534,7 @@ export default function App() {
   async function loadAdminTabData(tabId, { force = false } = {}) {
     if (!token) return;
 
-    const loadDay = DAILY_ADMIN_TAB_IDS.has(tabId) ? getVietnamDayKey(new Date()) : "";
+    const loadDay = tabId === "dispatch-calendar" ? calendarKey : DAILY_ADMIN_TAB_IDS.has(tabId) ? todayKey : "";
     if (!force && loadedTabsRef.current.get(tabId) === loadDay) {
       setLoadingTab("");
       return;
@@ -579,37 +583,42 @@ export default function App() {
         }
         case "dispatch-today":
         case "dispatch-calendar": {
-          const [bookingData, noteData, archivedNoteData, tripData, vehicleData, driverData, paymentData, reminderData] = await Promise.all([
-            allowed("bookings.manage") ? fetchAdminBookings(token) : [],
-            allowed("schedule_notes.manage") ? fetchScheduleNotes(token, "active") : [],
-            tabId === "dispatch-calendar" && allowed("schedule_notes.manage") ? fetchScheduleNotes(token, "archived") : [],
-            allowed("trips.manage") ? fetchTrips(token) : [],
+          const calendar = tabId === "dispatch-calendar";
+          const range = calendar ? { view: calendarMode, day: calendarDay || todayKey } : { view: "today", day: loadDay };
+          const [bookingData, noteData, tripData, vehicleData, driverData, paymentData, reminderData] = await Promise.all([
+            allowed("bookings.manage") ? fetchAdminBookings(token, range) : [],
+            calendar && allowed("schedule_notes.manage") ? fetchScheduleNotes(token, "all", range) : [],
+            allowed("trips.manage") ? fetchTrips(token, range) : [],
             allowed("vehicles.manage") ? fetchVehicles(token) : [],
             allowed("drivers.manage") ? fetchDrivers(token) : [],
-            allowed("payments.manage") ? fetchVehicleTripPayments(token, "active") : [],
-            allowed("reminders.manage") ? fetchReminders(token, "all") : []
+            !calendar && allowed("payments.manage") ? fetchVehicleTripPayments(token, "active") : [],
+            !calendar && allowed("reminders.manage") ? fetchReminders(token, "all") : []
           ]);
           if (!isCurrentRequest()) return;
           setBookings(bookingData);
-          setScheduleNotes(noteData);
-          if (tabId === "dispatch-calendar") setArchivedScheduleNotes(archivedNoteData);
+          if (calendar) {
+            setScheduleNotes(noteData.filter((note) => !note.archivedAt));
+            setArchivedScheduleNotes(noteData.filter((note) => note.archivedAt));
+          }
           setTrips(tripData);
           setVehicles(vehicleData);
           setDrivers(driverData);
-          setVehicleTripPayments(paymentData);
-          setReminders(reminderData);
+          if (!calendar) {
+            setVehicleTripPayments(paymentData);
+            setReminders(reminderData);
+          }
           break;
         }
         case "monthly-reports": {
           const [bookingData, noteData, archivedNoteData, paymentData, archivedPaymentData, expenseData, maintenanceData, tripData] = await Promise.all([
-            allowed("bookings.manage") ? fetchAdminBookings(token) : [],
+            allowed("bookings.manage") ? fetchAdminBookings(token, { view: "report" }) : [],
             allowed("schedule_notes.manage") ? fetchScheduleNotes(token, "active") : [],
             allowed("schedule_notes.manage") ? fetchScheduleNotes(token, "archived") : [],
             allowed("payments.manage") ? fetchVehicleTripPayments(token, "active") : [],
             allowed("payments.manage") ? fetchVehicleTripPayments(token, "archived") : [],
             allowed("finance.manage") ? fetchTripExpenses(token) : [],
             allowed("maintenances.manage") ? fetchVehicleMaintenances(token) : [],
-            allowed("trips.manage") ? fetchTrips(token) : []
+            allowed("trips.manage") ? fetchTrips(token, { view: "report" }) : []
           ]);
           if (!isCurrentRequest()) return;
           setBookings(bookingData);
@@ -664,22 +673,16 @@ export default function App() {
           break;
         }
         case "finance": {
-          const [expenseData, tripData, bookingData, paymentData, archivedPaymentData, maintenanceData, vehicleData] = await Promise.all([
+          const [expenseData, paymentData, archivedPaymentData, vehicleData] = await Promise.all([
             allowed("finance.manage") ? fetchTripExpenses(token) : [],
-            allowed("trips.manage") ? fetchTrips(token) : [],
-            allowed("bookings.manage") ? fetchAdminBookings(token) : [],
             allowed("payments.manage") ? fetchVehicleTripPayments(token, "active") : [],
             allowed("payments.manage") ? fetchVehicleTripPayments(token, "archived") : [],
-            allowed("maintenances.manage") ? fetchVehicleMaintenances(token) : [],
             allowed("vehicles.manage") ? fetchVehicles(token) : []
           ]);
           if (!isCurrentRequest()) return;
           setTripExpenses(expenseData);
-          setTrips(tripData);
-          setBookings(bookingData);
           setVehicleTripPayments(paymentData);
           setArchivedVehicleTripPayments(archivedPaymentData);
-          setVehicleMaintenances(maintenanceData);
           setVehicles(vehicleData);
           break;
         }
@@ -776,9 +779,8 @@ export default function App() {
 
       if (isCurrentRequest()) {
         if (SHARED_OPERATIONS_TAB_IDS.has(tabId)) {
-          // These screens can replace the working sets used by the daily views.
-          for (const dailyTabId of DAILY_ADMIN_TAB_IDS) loadedTabsRef.current.delete(dailyTabId);
-          if (tabId === "dashboard") loadedTabsRef.current.delete("dispatch-calendar");
+          // A filtered collection must never be reused as another screen's full data.
+          for (const sharedTabId of SHARED_OPERATIONS_TAB_IDS) loadedTabsRef.current.delete(sharedTabId);
         }
         loadedTabsRef.current.set(tabId, loadDay);
       }
@@ -867,6 +869,20 @@ export default function App() {
       return;
     }
 
+    // Keep the event stream connected while the visible date or tab changes.
+    bookingSnapshotRef.current = null;
+    if (activeTab === "dashboard") {
+      bookingSnapshotRef.current = () => fetchDashboardBookingHighlights(token, getDashboardBookingRange(todayKey));
+    } else if (activeTab === "dispatch-calendar" || activeTab === "dispatch-today") {
+      const range = activeTab === "dispatch-calendar"
+        ? { view: calendarMode, day: calendarDay || todayKey }
+        : { view: "today", day: todayKey };
+      bookingSnapshotRef.current = () => fetchAdminBookings(token, range);
+    } else if (activeTab === "monthly-reports") {
+      bookingSnapshotRef.current = () => fetchAdminBookings(token, { view: "report" });
+    } else if (["trips", "reminders", "schedule-notes", "vehicle-trip-payments"].includes(activeTab)) {
+      bookingSnapshotRef.current = () => fetchAdminBookings(token);
+    }
     void loadAdminTabData(activeTab, { force: activeTab === "data-archive" });
   }, [token, activeTab, currentAdmin, activeTabDay]);
 
@@ -977,12 +993,12 @@ export default function App() {
         const freshDashboard = adminHasPermission(currentAdmin, "dashboard.view")
           ? fetchAdminDashboard(token)
           : Promise.resolve(null);
-        void Promise.allSettled([fetchAdminBookings(token), freshDashboard]).then(([bookingsResult, dashboardResult]) => {
+        void Promise.allSettled([bookingSnapshotRef.current?.(), freshDashboard]).then(([bookingsResult, dashboardResult]) => {
           if (reconcilingEvents !== pendingEvents) return;
           reconcilingEvents = undefined;
 
           if (tabRequestId !== tabLoadRequestRef.current) return;
-          if (bookingsResult.status === "fulfilled") {
+          if (bookingsResult.status === "fulfilled" && bookingsResult.value) {
             const byId = new Map(bookingsResult.value.map((booking) => [booking.id, booking]));
             for (const [id, event] of pendingEvents) {
               if (event.type === "booking.deleted") byId.delete(id);
@@ -1329,7 +1345,7 @@ export default function App() {
     if (event.type === "booking.updated") {
       setBookings((current) =>
         sortBookingsByCreatedAt(
-          current.map((booking) => (booking.id === event.booking.id ? event.booking : booking))
+          [event.booking, ...current.filter((booking) => booking.id !== event.booking.id)]
         )
       );
       scheduleNotificationLogRefresh(5200);
@@ -2692,11 +2708,11 @@ export default function App() {
     }
   }
 
-  function handleExpenseFormChange(event) {
+  function handleExpenseFormChange(event, selectedItem) {
     const { name, value } = event.target;
 
     if (name === "tripId") {
-      const selectedTrip = trips.find((trip) => trip.id === value);
+      const selectedTrip = selectedItem;
       setTripExpenseForm((current) => ({
         ...current,
         tripId: value,
@@ -2707,7 +2723,7 @@ export default function App() {
     }
 
     if (name === "bookingRequestId") {
-      const selectedBooking = bookings.find((booking) => booking.id === value);
+      const selectedBooking = selectedItem;
       setTripExpenseForm((current) => ({
         ...current,
         bookingRequestId: value,
@@ -4094,6 +4110,10 @@ export default function App() {
             ) : null}
             {activeTab === "dispatch-calendar" ? (
               <DispatchCalendarTab
+                viewMode={calendarMode}
+                setViewMode={setCalendarMode}
+                selectedDay={calendarDay}
+                setSelectedDay={setCalendarDay}
                 todayKey={todayKey}
                 bookings={bookings}
                 trips={trips}
@@ -4109,9 +4129,10 @@ export default function App() {
               <FinanceOverviewTab
                 payments={[...vehicleTripPayments, ...archivedVehicleTripPayments]}
                 expenses={tripExpenses}
-                trips={trips}
+                token={token}
+                canLinkTrips={adminHasPermission(currentAdmin, "trips.manage")}
+                canLinkBookings={adminHasPermission(currentAdmin, "bookings.manage")}
                 vehicles={vehicles}
-                bookings={bookings}
                 expenseForm={tripExpenseForm}
                 editingExpenseId={editingTripExpenseId}
                 savingExpense={savingTripExpense}

@@ -1,4 +1,6 @@
-﻿const recentIpSubmissionStore = new Map();
+﻿import { normalizePhoneKey } from "./phone.js";
+
+const recentIpSubmissionStore = new Map();
 const recentPhoneSubmissionStore = new Map();
 
 const IP_COOLDOWN_MS = 30 * 1000;
@@ -8,10 +10,6 @@ const STORE_TTL_MS = Math.max(IP_COOLDOWN_MS, PHONE_COOLDOWN_MS) * 2;
 
 function getClientIp(request) {
   return request.ip ?? request.socket?.remoteAddress ?? "unknown";
-}
-
-function normalizePhoneNumber(value = "") {
-  return String(value).replace(/\D/g, "");
 }
 
 function pruneExpiredEntries(now) {
@@ -55,7 +53,7 @@ export function reserveBookingCooldown(request, phoneNumber) {
   pruneExpiredEntries(now);
 
   const ip = getClientIp(request);
-  const normalizedPhoneNumber = normalizePhoneNumber(phoneNumber);
+  const normalizedPhoneNumber = normalizePhoneKey(phoneNumber);
   const recentIpSubmission = recentIpSubmissionStore.get(ip);
 
   if (recentIpSubmission && now - recentIpSubmission < IP_COOLDOWN_MS) {

@@ -360,6 +360,7 @@ function buildBookingCreatedMessage(booking, config) {
     `<b>Lộ trình:</b> ${formatRoute(booking)}`,
     `<b>Ngày đi:</b> ${escapeHtml(formatBookingTripDate(booking))}`,
     `<b>Số người:</b> ${formatValue(booking.passengerCount, "Chưa cung cấp")}`,
+    ...(booking.requestedVehicleName ? [`<b>Xe khách chọn:</b> ${formatValue(booking.requestedVehicleName)}`] : []),
     `<b>Ghi chú:</b> ${formatValue(booking.note, "Không có")}`,
     `<b>Thời gian tạo:</b> ${escapeHtml(formatDate(booking.createdAt))}`
   ].join("\n");

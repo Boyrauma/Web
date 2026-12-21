@@ -99,6 +99,7 @@ model BookingRequest {
   pickupTimeConfirmed Boolean?
   passengerCount    Int?
   note              String?
+  requestedVehicleName String?
   publicSubmissionKey String?              @unique
   status            String                 @default("new")
   internalNote      String?

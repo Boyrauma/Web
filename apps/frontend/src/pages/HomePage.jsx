@@ -11,6 +11,7 @@ import StickyContactBar from "../components/StickyContactBar";
 import VehicleGalleryLightbox from "../components/VehicleGalleryLightbox";
 import VehicleShowcaseSection from "../components/VehicleShowcaseSection";
 import { applyDocumentBranding } from "../utils/branding";
+import { describeVehicleImage } from "../utils/vehicleImages";
 import {
   getShowcaseVehicleSlug,
   isMobileBookingDestination,
@@ -150,7 +151,6 @@ export default function HomePage({ initialSiteSettings = [] }) {
   const explicitBookingKey =
     isBookingDestination && location.state?.prefillBookingVehicle ? location.key : null;
   const previousBookingVehicleSlug = useRef(bookingVehicleSlug);
-  const bookingHref = `/${search}#booking`;
   const bookingSectionRef = useRef(null);
   const showcasePanelRef = useRef(null);
   const bookingSubmissionRef = useRef(null);
@@ -452,15 +452,11 @@ export default function HomePage({ initialSiteSettings = [] }) {
   );
 
   const bookingVehicle = flattenedVehicles.find((vehicle) => vehicle.slug === formData.vehicleSlug);
-  const bookingVehicleName = bookingVehicle?.name?.trim();
-  const bookingVehicleNote = bookingVehicleName
-    ? `Mẫu xe mong muốn: ${bookingVehicleName}`.slice(0, BOOKING_NOTE_MAX_LENGTH)
-    : "";
-  const noteMaxLength = Math.max(
-    0,
-    BOOKING_NOTE_MAX_LENGTH - (bookingVehicleNote ? bookingVehicleNote.length + 1 : 0)
-  );
-  const bookingNote = [bookingVehicleNote, formData.note.trim()].filter(Boolean).join("\n");
+  const bookingParams = new URLSearchParams(search);
+  bookingParams.delete("xem-xe");
+  if (formData.vehicleSlug) bookingParams.set("xe", formData.vehicleSlug);
+  else bookingParams.delete("xe");
+  const bookingHref = `/${bookingParams.size ? `?${bookingParams}` : ""}#booking`;
 
   const preferredVehicleSlug = selectedVehicleSlug ?? showcaseVehicleSlug ?? bookingVehicleSlug;
   const selectedVehicle =
@@ -472,12 +468,15 @@ export default function HomePage({ initialSiteSettings = [] }) {
     () =>
       (selectedVehicle?.images ?? []).map((image) => ({
         ...image,
+        altText: describeVehicleImage(image, selectedVehicle.name),
         fullUrl: resolveAssetUrl(image.imageUrl)
       })),
     [selectedVehicle]
   );
 
   function handleSelectShowcaseVehicle(slug) {
+    // Only an explicit choice should prefill a booking, never the default preview.
+    setFormData((current) => ({ ...current, vehicleSlug: slug }));
     if (slug === selectedVehicle?.slug) return;
     setSelectedVehicleSlug(slug);
     setSelectedImageUrl("");
@@ -544,7 +543,7 @@ export default function HomePage({ initialSiteSettings = [] }) {
       errors.dropoffLocation = "Nhập điểm đến từ 2 đến 200 ký tự.";
     }
     if (details.note.length > BOOKING_NOTE_MAX_LENGTH) {
-      errors.note = `Rút gọn ghi chú còn tối đa ${noteMaxLength} ký tự.`;
+      errors.note = `Rút gọn ghi chú còn tối đa ${BOOKING_NOTE_MAX_LENGTH} ký tự.`;
     }
     return errors;
   }
@@ -605,7 +604,8 @@ export default function HomePage({ initialSiteSettings = [] }) {
       passengerCount: Number(formData.passengerCount),
       pickupLocation: formData.pickupLocation.trim(),
       dropoffLocation: formData.dropoffLocation.trim(),
-      note: bookingNote
+      requestedVehicleSlug: bookingVehicle?.slug,
+      note: formData.note.trim()
     };
     const nextErrors = getBookingFieldErrors(bookingDetails);
     setFieldErrors(nextErrors);
@@ -742,7 +742,7 @@ export default function HomePage({ initialSiteSettings = [] }) {
           formData={{ ...formData, vehicleSlug: bookingVehicle?.slug ?? "" }}
           fieldErrors={fieldErrors}
           vehicles={showcaseVehicles}
-          noteMaxLength={noteMaxLength}
+          noteMaxLength={BOOKING_NOTE_MAX_LENGTH}
           submitState={submitState}
           captchaState={captchaState}
           turnstileState={turnstileState}

@@ -61,6 +61,14 @@ export default function BookingSection({
   const isSubmitDisabled =
     submitState.loading || isBackgroundVerificationPreparing || isWaitingForTurnstile;
   const minimumTripDate = getMinimumBookingDate();
+  const passengers = Number(formData.passengerCount);
+  const requested = vehicles.find((vehicle) => vehicle.slug === formData.vehicleSlug);
+  const overCapacity = Number.isInteger(passengers) && passengers <= 200 &&
+    requested?.seatCount > 0 && passengers > requested.seatCount;
+  const suggestion = overCapacity
+    ? vehicles.filter((vehicle) => vehicle.seatCount >= passengers)
+      .sort((a, b) => a.seatCount - b.seatCount)[0]
+    : null;
 
   let submitLabel = "Gửi lịch xe";
 
@@ -213,6 +221,7 @@ export default function BookingSection({
               <select
                 className="field booking-vehicle-select-input cursor-pointer"
                 name="vehicleSlug"
+                aria-describedby={overCapacity ? "vehicle-capacity-hint" : undefined}
                 value={formData.vehicleSlug ?? ""}
                 onChange={handleChange}
               >
@@ -231,6 +240,14 @@ export default function BookingSection({
               </svg>
             </span>
           </label>
+          {overCapacity ? (
+            <p id="vehicle-capacity-hint" role="status" className="text-sm leading-5 text-slate-700 md:col-span-2">
+              Đoàn {passengers} người vượt số chỗ của {requested.name} ({requested.seatCount} chỗ).{" "}
+              {suggestion
+                ? `Bạn có thể tham khảo ${suggestion.name} (${suggestion.seatCount} chỗ).`
+                : "Nhà xe có thể tư vấn phương án ghép nhiều xe cho đoàn."}
+            </p>
+          ) : null}
           <BookingField name="note" label="Ghi chú" error={fieldErrors.note} className="md:col-span-2">
             {(inputProps) => (
               <textarea

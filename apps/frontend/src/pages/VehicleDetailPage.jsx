@@ -8,6 +8,7 @@ import { fetchSiteSettings, fetchVehicleBySlug, resolveAssetUrl } from "../servi
 import { applyDocumentBranding } from "../utils/branding";
 import { applySeo, buildVehicleSchema, resolveCanonicalUrl } from "../utils/seo";
 import { SHOWCASE_HASH } from "../utils/sectionNavigation";
+import { describeVehicleImage } from "../utils/vehicleImages";
 
 function buildVehicleSeoDescription(vehicle, siteName) {
   const summary = String(vehicle?.shortDescription || vehicle?.description || "")
@@ -80,6 +81,7 @@ export default function VehicleDetailPage() {
   const siteLogoUrl = settingsMap.logo_url ? resolveAssetUrl(settingsMap.logo_url) : "";
   const gallery = (vehicle?.images ?? []).map((image) => ({
     ...image,
+    altText: describeVehicleImage(image, vehicle.name),
     fullUrl: resolveAssetUrl(image.imageUrl)
   }));
   const selectedImageIndex = Math.max(
@@ -106,7 +108,7 @@ export default function VehicleDetailPage() {
     const title = state.notFound
       ? `Không tìm thấy xe | ${siteName}`
       : vehicle?.name
-      ? `${vehicle.name} | ${siteName}`
+      ? `${vehicle.name} ${vehicle.seatCount} chỗ | ${siteName}`
       : settingsMap.browser_title ?? `${siteName} | Chi tiết xe`;
     const description = state.notFound
       ? "Dòng xe này không còn hiển thị. Hãy xem lại đội xe đang phục vụ của Nhà xe Định Dung."

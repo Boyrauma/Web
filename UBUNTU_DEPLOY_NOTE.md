@@ -138,9 +138,9 @@ FRONTEND_PORT=5173
 ADMIN_PORT=5174
 BACKEND_PORT=8080
 VITE_API_URL=/api
-POSTGRES_PASSWORD=P@ssw0rd123456
-DATABASE_URL=postgresql://postgres:P@ssw0rd123456@postgres:5432/dinhdung_transport?schema=public
-DIRECT_DATABASE_URL=postgresql://postgres:P@ssw0rd123456@postgres:5432/dinhdung_transport?schema=public
+POSTGRES_PASSWORD=change_me_on_server
+DATABASE_URL=postgresql://postgres:change_me_on_server@postgres:5432/dinhdung_transport?schema=public
+DIRECT_DATABASE_URL=postgresql://postgres:change_me_on_server@postgres:5432/dinhdung_transport?schema=public
 JWT_SECRET=YOUR_GENERATED_SECRET
 TURNSTILE_SITE_KEY=
 TURNSTILE_SECRET_KEY=
@@ -409,10 +409,10 @@ Check:
 
 ```bash
 cd /opt/nhaxedinhdung
-grep -E 'POSTGRES_PASSWORD|DATABASE_URL|DIRECT_DATABASE_URL' .env
+awk -F= '/^(POSTGRES_PASSWORD|DATABASE_URL|DIRECT_DATABASE_URL)=/ {print $1, length(substr($0, index($0, "=")+1)) ? "OK" : "EMPTY"}' .env
 ```
 
-Ba password phai giong nhau.
+Kiem tra du ba bien deu hien OK. Doi chieu mat khau rieng tren may chu, khong gui noi dung .env.
 
 ### 9.3. `P1001: Can't reach database server`
 

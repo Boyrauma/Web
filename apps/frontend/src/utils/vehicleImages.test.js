@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   countVehicleImageTypes,
+  describeVehicleImage,
   getExteriorVehicleImages,
   isInteriorVehicleImage
 } from "./vehicleImages";
@@ -36,6 +37,13 @@ describe("vehicle image classification", () => {
         imageUrl: "/image/vehicles/noi-that-cu.webp"
       })
     ).toBe(false);
+  });
+
+  it("replaces uploaded filenames with readable descriptions and keeps custom text", () => {
+    expect(describeVehicleImage({ altText: "Noi that xe santafe1.jpg" }, "Hyundai Santa Fe"))
+      .toBe("Khoang xe Hyundai Santa Fe");
+    expect(describeVehicleImage({ altText: "IMG_45.JPG" }, "Hyundai Solati")).toBe("Hyundai Solati");
+    expect(describeVehicleImage(images[0], "Solati")).toBe("Hyundai Solati bên hông");
   });
 
   it("keeps only exterior images for the fleet section", () => {

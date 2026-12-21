@@ -332,8 +332,9 @@ export async function deleteAdminUser(token, id) {
   }
 }
 
-export async function fetchAdminBookings(token) {
-  const response = await apiFetch(`${API_URL}/admin/booking-requests`, {
+export async function fetchAdminBookings(token, query = {}) {
+  const params = new URLSearchParams(query);
+  const response = await apiFetch(`${API_URL}/admin/booking-requests${params.size ? `?${params}` : ""}`, {
     headers: {
       Authorization: `Bearer ${token}`
     }
@@ -622,8 +623,8 @@ export async function deleteBooking(token, id) {
   }
 }
 
-export async function fetchScheduleNotes(token, scope = "active") {
-  const searchParams = new URLSearchParams();
+export async function fetchScheduleNotes(token, scope = "active", query = {}) {
+  const searchParams = new URLSearchParams(query);
   searchParams.set("scope", scope);
 
   const response = await apiFetch(`${API_URL}/admin/schedule-notes?${searchParams.toString()}`, {
@@ -1220,8 +1221,9 @@ export async function deleteDriver(token, id) {
   }
 }
 
-export async function fetchTrips(token) {
-  const response = await apiFetch(`${API_URL}/admin/trips`, {
+export async function fetchTrips(token, query = {}) {
+  const params = new URLSearchParams(query);
+  const response = await apiFetch(`${API_URL}/admin/trips${params.size ? `?${params}` : ""}`, {
     headers: {
       Authorization: `Bearer ${token}`
     }

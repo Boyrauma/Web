@@ -293,6 +293,10 @@ function ConflictSummary({ conflicts }) {
 
 export default function DispatchCalendarTab({
   todayKey,
+  viewMode,
+  setViewMode,
+  selectedDay,
+  setSelectedDay,
   bookings,
   trips,
   scheduleNotes,
@@ -302,8 +306,6 @@ export default function DispatchCalendarTab({
   handleOpenScheduleNotes,
   handleOpenTrips
 }) {
-  const [viewMode, setViewMode] = useState("week");
-  const [selectedDay, setSelectedDay] = useState("");
   const selectedDate = selectedDay || todayKey;
   const [resourceFilter, setResourceFilter] = useState("all");
   const [searchValue, setSearchValue] = useState("");

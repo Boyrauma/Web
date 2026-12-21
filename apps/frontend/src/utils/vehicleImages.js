@@ -32,6 +32,12 @@ export function isInteriorVehicleImage(image) {
   return INTERIOR_IMAGE_PATTERN.test(searchableText);
 }
 
+export function describeVehicleImage(image, vehicleName) {
+  const text = image.altText?.trim();
+  if (text && !/\.(?:jpe?g|png|webp|avif|heic|gif)$/i.test(text)) return text;
+  return isInteriorVehicleImage(image) ? `Khoang xe ${vehicleName}` : vehicleName;
+}
+
 export function getExteriorVehicleImages(images = []) {
   return images
     .filter((image) => image?.imageUrl || image?.fullUrl)

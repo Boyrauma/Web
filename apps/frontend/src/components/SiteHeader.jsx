@@ -37,7 +37,9 @@ export default function SiteHeader({ siteName, siteTagline, hotline, logoUrl, bo
     }
 
     event.preventDefault();
-    const nextUrl = `${window.location.pathname}${window.location.search}${item.href}`;
+    const nextUrl = item.href === "#booking" && bookingHref
+      ? bookingHref
+      : `${window.location.pathname}${window.location.search}${item.href}`;
 
     window.history.replaceState(window.history.state, "", nextUrl);
     setActiveHash(item.href);

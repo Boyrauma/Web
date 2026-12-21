@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    build: ./infra/postgres
     container_name: dinhdung-postgres
     restart: unless-stopped
     environment:

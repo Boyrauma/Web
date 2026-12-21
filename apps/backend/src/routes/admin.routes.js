@@ -25,6 +25,7 @@ import {
 import { hashPassword } from "../utils/auth.js";
 import { ALL_ADMIN_PERMISSIONS, resolveAdminPermissions } from "../utils/adminPermissions.js";
 import { normalizePhoneKey } from "../utils/phone.js";
+import { dispatchWindow, dispatchTripFilter } from "../utils/dispatchWindow.js";
 import { ensureDefaultSiteSettings } from "../utils/siteSettings.js";
 import { getKnownPassengerCount, getTripOverlapFilters } from "../utils/tripPlanning.js";
 import { requirePositivePaidAmount, tripPaymentAmountSchema } from "../utils/tripPaymentAmount.js";
@@ -1309,8 +1310,40 @@ router.get("/dashboard", requireAdminPermission("dashboard.view"), async (reques
   });
 });
 
+// The expense form needs only a short page of labels, not status history and related records.
+async function expenseOptions(model, query, select, searchFields) {
+  const page = Math.max(1, Math.min(1000000, Number.parseInt(query.page, 10) || 1));
+  const size = 20;
+  const search = String(query.search ?? "").trim().slice(0, 120);
+  const selectedId = typeof query.selectedId === "string" ? query.selectedId : "";
+  const where = search ? { OR: searchFields.map((key) => ({ [key]: { contains: search, mode: "insensitive" } })) } : {};
+  const items = await model.findMany({
+    select, where, orderBy: [{ tripDate: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    skip: (page - 1) * size, take: size + 1
+  });
+  const hasMore = items.length > size;
+  if (hasMore) items.pop();
+  if (selectedId && !items.some(({ id }) => id === selectedId)) {
+    const selected = await model.findUnique({ where: { id: selectedId }, select });
+    if (selected) items.unshift(selected);
+  }
+  return { items, hasMore };
+}
+
 router.get("/booking-requests", requireAdminPermission("bookings.manage"), async (request, response) => {
+  const { view, day } = request.query;
+  if (view === "expense") {
+    return response.json(await expenseOptions(prisma.bookingRequest, request.query,
+      { id: true, customerName: true, assignedVehicleId: true, tripDate: true },
+      ["customerName", "phoneNumber", "pickupLocation", "dropoffLocation"]));
+  }
+  if (view === "report") {
+    return response.json(await prisma.bookingRequest.findMany({ select: { id: true, createdAt: true } }));
+  }
+  const range = dispatchWindow(view, day);
+  if (view && !range) return response.status(400).json({ message: "Ngày điều phối không hợp lệ." });
   const bookings = await prisma.bookingRequest.findMany({
+    where: range ? { tripDate: range } : {},
     include: bookingInclude,
     orderBy: { createdAt: "desc" }
   });
@@ -1368,6 +1401,7 @@ router.get("/booking-requests/dashboard-highlights", requireAdminPermission("boo
     tripDate: true,
     pickupTimeConfirmed: true,
     passengerCount: true,
+    requestedVehicleName: true,
     tripId: true,
     scheduleNotes: bookingInclude.scheduleNotes,
     status: true,
@@ -1418,6 +1452,7 @@ router.get("/booking-requests/page", requireAdminPermission("bookings.manage"), 
         { dropoffLocation: { contains: search, mode: "insensitive" } },
         { note: { contains: search, mode: "insensitive" } },
         { internalNote: { contains: search, mode: "insensitive" } },
+        { requestedVehicleName: { contains: search, mode: "insensitive" } },
         { assignedVehicle: { is: { name: { contains: search, mode: "insensitive" } } } },
         { assignedDriver: { is: { fullName: { contains: search, mode: "insensitive" } } } }
       ] }] : [])
@@ -1512,7 +1547,8 @@ router.get("/customers/page", requireAdminPermission("customers.manage"), async 
       customer.latestBooking?.pickupLocation,
       customer.latestBooking?.dropoffLocation
     ].filter(Boolean).join(" ").toLowerCase();
-    return haystack.includes(search);
+    const phoneSearch = normalizePhoneKey(search);
+    return haystack.includes(search) || (phoneSearch.length >= 3 && customer.phoneKey.includes(phoneSearch));
   });
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -1695,8 +1731,10 @@ router.get("/schedule-notes", requireAdminPermission("schedule_notes.manage"), a
         ? {}
         : { archivedAt: null };
 
+  const range = dispatchWindow(request.query.view, request.query.day);
+  if (request.query.view && !range) return response.status(400).json({ message: "Ngày điều phối không hợp lệ." });
   const notes = await prisma.scheduleNote.findMany({
-    where,
+    where: range ? { ...where, tripDate: range } : where,
     include: scheduleNoteInclude,
     orderBy: [{ tripDate: "asc" }, { createdAt: "desc" }]
   });
@@ -2489,7 +2527,26 @@ router.delete("/drivers/:id", requireAdminPermission("drivers.manage"), async (r
 });
 
 router.get("/trips", requireAdminPermission("trips.manage"), async (request, response) => {
+  const { view, day } = request.query;
+  if (view === "expense") {
+    return response.json(await expenseOptions(prisma.trip, request.query,
+      { id: true, title: true, vehicleId: true, tripDate: true },
+      ["title", "pickupLocation", "dropoffLocation"]));
+  }
+  if (view === "report") {
+    return response.json(await prisma.trip.findMany({
+      select: {
+        id: true, title: true, status: true, tripDate: true, createdAt: true, updatedAt: true,
+        driver: { select: { fullName: true } }, vehicle: { select: { name: true } },
+        _count: { select: { bookings: true } }
+      },
+      orderBy: [{ tripDate: "asc" }, { createdAt: "desc" }]
+    }));
+  }
+  const range = dispatchWindow(view, day);
+  if (view && !range) return response.status(400).json({ message: "Ngày điều phối không hợp lệ." });
   const trips = await prisma.trip.findMany({
+    where: range ? dispatchTripFilter(view, range) : {},
     include: tripInclude,
     orderBy: [{ tripDate: "asc" }, { createdAt: "desc" }]
   });

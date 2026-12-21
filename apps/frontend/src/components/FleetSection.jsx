@@ -1,4 +1,4 @@
-import { getExteriorVehicleImages } from "../utils/vehicleImages";
+import { describeVehicleImage, getExteriorVehicleImages } from "../utils/vehicleImages";
 import VehiclePreviewImage from "./VehiclePreviewImage";
 
 function dedupeImages(images) {
@@ -40,7 +40,7 @@ export default function FleetSection({ vehicleCategories, resolveAssetUrl, onOpe
             getExteriorVehicleImages(vehicle.images ?? []).map((image) => ({
               id: image.id,
               fullUrl: resolveAssetUrl(image.imageUrl),
-              altText: image.altText ?? vehicle.name
+              altText: describeVehicleImage(image, vehicle.name)
             }))
           )
         );
