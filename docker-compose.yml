@@ -47,8 +47,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    env_file:
-      - .env
 
   admin:
     build:
@@ -59,8 +57,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    env_file:
-      - .env
 
 volumes:
   postgres_data:

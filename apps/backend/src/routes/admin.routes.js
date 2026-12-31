@@ -11,6 +11,7 @@ import {
   validateStoredImageFile
 } from "../middlewares/uploadMiddleware.js";
 import { publishBookingEvent, subscribeBookingEvents } from "../services/bookingEvents.js";
+import { customerPage } from "../services/customerPage.js";
 import { createCustomerBooking } from "../services/createCustomerBooking.js";
 import {
   ensureAutomaticReminders,
@@ -158,7 +159,6 @@ const tripExpenseInclude = {
 };
 
 const CUSTOMER_STATUSES = ["regular", "vip", "watchlist", "blocked"];
-const ACTIVE_BOOKING_STATUSES = ["new", "called_back", "confirmed", "assigned", "scheduled"];
 const BOOKING_SCHEDULE_STEP_STATUSES = new Set(["confirmed", "assigned", "scheduled"]);
 const BOOKING_CONTACT_STATUSES = ["new", "contacted", "called_back"];
 const bookingQueueWhere = {
@@ -241,132 +241,6 @@ const vehicleTripPaymentInclude = {
     }
   }
 };
-
-function getComparableDate(value) {
-  if (!value) return 0;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
-}
-
-function getLaterDate(left, right) {
-  if (!left) return right ?? null;
-  if (!right) return left ?? null;
-  return getComparableDate(left) >= getComparableDate(right) ? left : right;
-}
-
-function createCustomerEntryFromProfile(profile) {
-  return {
-    id: profile.id,
-    profileId: profile.id,
-    fullName: profile.fullName,
-    phoneNumber: profile.phoneNumber,
-    phoneKey: profile.phoneKey,
-    status: profile.status,
-    note: profile.note ?? "",
-    createdAt: profile.createdAt,
-    updatedAt: profile.updatedAt,
-    bookingCount: 0,
-    completedCount: 0,
-    canceledCount: 0,
-    activeBookingCount: 0,
-    lastBookingAt: null,
-    lastTripDate: null,
-    latestRoute: "",
-    latestBooking: null,
-    bookings: []
-  };
-}
-
-function createCustomerEntryFromBooking(booking, phoneKey) {
-  return {
-    id: `phone-${phoneKey}`,
-    profileId: null,
-    fullName: booking.customerName,
-    phoneNumber: booking.phoneNumber,
-    phoneKey,
-    status: "regular",
-    note: "",
-    createdAt: booking.createdAt,
-    updatedAt: booking.updatedAt,
-    bookingCount: 0,
-    completedCount: 0,
-    canceledCount: 0,
-    activeBookingCount: 0,
-    lastBookingAt: null,
-    lastTripDate: null,
-    latestRoute: "",
-    latestBooking: null,
-    bookings: []
-  };
-}
-
-function applyBookingToCustomerEntry(entry, booking) {
-  entry.bookingCount += 1;
-  if (booking.status === "completed") entry.completedCount += 1;
-  if (["canceled", "cancelled"].includes(booking.status)) entry.canceledCount += 1;
-  if (ACTIVE_BOOKING_STATUSES.includes(booking.status)) entry.activeBookingCount += 1;
-
-  entry.lastBookingAt = getLaterDate(entry.lastBookingAt, booking.createdAt);
-  entry.lastTripDate = getLaterDate(entry.lastTripDate, booking.tripDate);
-
-  const currentLatest = entry.latestBooking;
-  if (!currentLatest || getComparableDate(booking.createdAt) > getComparableDate(currentLatest.createdAt)) {
-    entry.latestBooking = booking;
-    entry.latestRoute = [booking.pickupLocation, booking.dropoffLocation].filter(Boolean).join(" - ");
-    if (!entry.profileId) {
-      entry.fullName = booking.customerName || entry.fullName;
-      entry.phoneNumber = booking.phoneNumber || entry.phoneNumber;
-      entry.updatedAt = booking.updatedAt ?? booking.createdAt ?? entry.updatedAt;
-    }
-  }
-
-  entry.bookings.push(booking);
-}
-
-async function buildCustomerSummaries() {
-  const [profiles, bookings] = await Promise.all([
-    prisma.customer.findMany({
-      orderBy: { updatedAt: "desc" }
-    }),
-    prisma.bookingRequest.findMany({
-      include: bookingInclude,
-      orderBy: [{ createdAt: "desc" }]
-    })
-  ]);
-
-  const customersByPhone = new Map();
-
-  for (const profile of profiles) {
-    customersByPhone.set(profile.phoneKey, createCustomerEntryFromProfile(profile));
-  }
-
-  for (const booking of bookings) {
-    const phoneKey = normalizePhoneKey(booking.phoneNumber);
-    if (!phoneKey) continue;
-
-    const currentEntry =
-      customersByPhone.get(phoneKey) ?? createCustomerEntryFromBooking(booking, phoneKey);
-    applyBookingToCustomerEntry(currentEntry, booking);
-    customersByPhone.set(phoneKey, currentEntry);
-  }
-
-  return [...customersByPhone.values()]
-    .map((customer) => ({
-      ...customer,
-      bookings: customer.bookings
-        .sort(
-          (left, right) =>
-            getComparableDate(right.tripDate ?? right.createdAt) -
-            getComparableDate(left.tripDate ?? left.createdAt)
-        )
-        .slice(0, 12)
-    }))
-    .sort(
-      (left, right) =>
-        getComparableDate(right.lastBookingAt ?? right.updatedAt) -
-        getComparableDate(left.lastBookingAt ?? left.updatedAt)
-    );
-}
 
 function buildBookingStatusPatch(currentBooking, nextStatus, payload = {}) {
   const update = {
@@ -1310,15 +1184,25 @@ router.get("/dashboard", requireAdminPermission("dashboard.view"), async (reques
   });
 });
 
-// The expense form needs only a short page of labels, not status history and related records.
-async function expenseOptions(model, query, select, searchFields) {
+// Closed transactions must not reappear as new work, even after switching tabs.
+const finishedPayment = { OR: [{ paymentStatus: "paid" }, { archivedAt: { not: null } }] };
+const noClosedPayment = {
+  tripPayment: { isNot: finishedPayment },
+  OR: [
+    { bookingRequestId: null },
+    { bookingRequest: { is: { tripPayments: { none: finishedPayment } } } }
+  ]
+};
+
+// Only send labels and the fields needed to prefill the selected record.
+async function linkOptions(model, query, select, searchFields, filter = {}) {
   const page = Math.max(1, Math.min(1000000, Number.parseInt(query.page, 10) || 1));
   const size = 20;
   const search = String(query.search ?? "").trim().slice(0, 120);
   const selectedId = typeof query.selectedId === "string" ? query.selectedId : "";
   const where = search ? { OR: searchFields.map((key) => ({ [key]: { contains: search, mode: "insensitive" } })) } : {};
   const items = await model.findMany({
-    select, where, orderBy: [{ tripDate: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    select, where: { ...filter, ...where }, orderBy: [{ tripDate: { sort: "desc", nulls: "last" } }, { id: "asc" }],
     skip: (page - 1) * size, take: size + 1
   });
   const hasMore = items.length > size;
@@ -1330,11 +1214,42 @@ async function expenseOptions(model, query, select, searchFields) {
   return { items, hasMore };
 }
 
-router.get("/booking-requests", requireAdminPermission("bookings.manage"), async (request, response) => {
+router.get("/booking-requests", requireAdminPermission("bookings.manage"), asyncHandler(async (request, response) => {
   const { view, day } = request.query;
-  if (view === "expense") {
-    return response.json(await expenseOptions(prisma.bookingRequest, request.query,
-      { id: true, customerName: true, assignedVehicleId: true, tripDate: true },
+  if (view === "assignment") {
+    return response.json(await prisma.bookingRequest.findMany({
+      where: {
+        tripId: null, tripDate: { not: null }, status: { in: [...BOOKING_SCHEDULE_STEP_STATUSES] },
+        scheduleNotes: { some: usableScheduleNoteWhere }
+      },
+      select: {
+        id: true, customerName: true, passengerCount: true, pickupLocation: true, dropoffLocation: true,
+        tripDate: true, pickupTimeConfirmed: true, status: true, scheduleNotes: bookingInclude.scheduleNotes
+      },
+      orderBy: [{ tripDate: "asc" }, { id: "asc" }]
+    }));
+  }
+  if (view === "payments") {
+    return response.json(await prisma.bookingRequest.findMany({
+      where: {
+        status: "completed", scheduleNotes: { none: {} }, tripPayments: { none: finishedPayment },
+        OR: [{ tripId: null }, { trip: { is: { status: "completed" } } }]
+      },
+      select: {
+        id: true, customerName: true, phoneNumber: true, pickupLocation: true, dropoffLocation: true,
+        assignedVehicleId: true, assignedVehicle: { select: { name: true } }, tripDate: true, createdAt: true,
+        note: true, status: true
+      },
+      orderBy: { createdAt: "desc" }
+    }));
+  }
+  if (view === "expense" || view === "reminder") {
+    return response.json(await linkOptions(prisma.bookingRequest, request.query,
+      { id: true, customerName: true, assignedVehicleId: true, tripDate: true,
+        ...(view === "reminder" ? {
+          assignedDriverId: true, pickupTimeConfirmed: true, status: true,
+          tripId: true, scheduleNotes: bookingInclude.scheduleNotes
+        } : {}) },
       ["customerName", "phoneNumber", "pickupLocation", "dropoffLocation"]));
   }
   if (view === "report") {
@@ -1349,7 +1264,7 @@ router.get("/booking-requests", requireAdminPermission("bookings.manage"), async
   });
 
   return response.json(bookings);
-});
+}));
 
 router.post("/booking-requests", requireAdminPermission("bookings.manage"), asyncHandler(async (request, response) => {
   const parsed = manualBookingSchema.safeParse(request.body);
@@ -1525,47 +1440,14 @@ router.delete("/booking-requests/:id", requireAdminPermission("bookings.manage")
   return response.status(204).send();
 });
 
-router.get("/customers", requireAdminPermission("customers.manage"), async (request, response) => {
-  const customers = await buildCustomerSummaries();
-  return response.json(customers);
-});
+router.get("/customers", requireAdminPermission("customers.manage"), asyncHandler(async (_request, response) => {
+  const { items } = await customerPage(prisma, null, bookingInclude);
+  return response.json(items);
+}));
 
-router.get("/customers/page", requireAdminPermission("customers.manage"), async (request, response) => {
-  const page = Math.max(1, Number.parseInt(request.query.page, 10) || 1);
-  const pageSize = Math.min(50, Math.max(10, Number.parseInt(request.query.pageSize, 10) || 10));
-  const status = typeof request.query.status === "string" ? request.query.status : "all";
-  const search = typeof request.query.search === "string" ? request.query.search.trim().slice(0, 120).toLowerCase() : "";
-  const customers = await buildCustomerSummaries();
-  const filtered = customers.filter((customer) => {
-    if (status !== "all" && customer.status !== status) return false;
-    if (!search) return true;
-    const haystack = [
-      customer.fullName,
-      customer.phoneNumber,
-      customer.note,
-      customer.latestRoute,
-      customer.latestBooking?.pickupLocation,
-      customer.latestBooking?.dropoffLocation
-    ].filter(Boolean).join(" ").toLowerCase();
-    const phoneSearch = normalizePhoneKey(search);
-    return haystack.includes(search) || (phoneSearch.length >= 3 && customer.phoneKey.includes(phoneSearch));
-  });
-  const total = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const effectivePage = Math.min(page, totalPages);
-
-  return response.json({
-    items: filtered.slice((effectivePage - 1) * pageSize, effectivePage * pageSize),
-    total,
-    allTotal: customers.length,
-    vipCount: customers.filter((customer) => customer.status === "vip").length,
-    repeatCount: customers.filter((customer) => customer.bookingCount >= 2).length,
-    watchCount: customers.filter((customer) => customer.status === "watchlist").length,
-    page: effectivePage,
-    pageSize,
-    totalPages
-  });
-});
+router.get("/customers/page", requireAdminPermission("customers.manage"), asyncHandler(async (request, response) => {
+  return response.json(await customerPage(prisma, request.query));
+}));
 
 router.post("/customers", requireAdminPermission("customers.manage"), async (request, response) => {
   const parsed = customerSchema.safeParse(request.body);
@@ -1722,7 +1604,7 @@ router.delete("/customers/:id", requireAdminPermission("customers.manage"), asyn
   return response.status(204).send();
 });
 
-router.get("/schedule-notes", requireAdminPermission("schedule_notes.manage"), async (request, response) => {
+router.get("/schedule-notes", requireAdminPermission("schedule_notes.manage"), asyncHandler(async (request, response) => {
   const scope = request.query.scope === "archived" ? "archived" : request.query.scope === "all" ? "all" : "active";
   const where =
     scope === "archived"
@@ -1731,6 +1613,22 @@ router.get("/schedule-notes", requireAdminPermission("schedule_notes.manage"), a
         ? {}
         : { archivedAt: null };
 
+  if (request.query.view === "reminder") {
+    return response.json(await linkOptions(prisma.scheduleNote, request.query,
+      { id: true, title: true, tripDate: true, vehicleId: true },
+      ["title", "customerName", "phoneNumber", "pickupLocation", "dropoffLocation"], { archivedAt: null }));
+  }
+  if (request.query.view === "schedule" || request.query.view === "payments") {
+    const schedule = request.query.view === "schedule";
+    return response.json(await prisma.scheduleNote.findMany({
+      where: {
+        archivedAt: null, status: schedule ? "scheduled" : "completed", ...noClosedPayment,
+        ...(schedule ? { bookingRequest: { isNot: { tripId: { not: null } } } } : {})
+      },
+      include: scheduleNoteInclude,
+      orderBy: [{ tripDate: "asc" }, { createdAt: "desc" }]
+    }));
+  }
   const range = dispatchWindow(request.query.view, request.query.day);
   if (request.query.view && !range) return response.status(400).json({ message: "Ngày điều phối không hợp lệ." });
   const notes = await prisma.scheduleNote.findMany({
@@ -1740,7 +1638,7 @@ router.get("/schedule-notes", requireAdminPermission("schedule_notes.manage"), a
   });
 
   return response.json(notes);
-});
+}));
 
 router.post("/schedule-notes", requireAdminPermission("schedule_notes.manage"), asyncHandler(async (request, response) => {
   const parsed = scheduleNoteSchema.safeParse(request.body);
@@ -1846,7 +1744,8 @@ router.get("/vehicle-trip-payments", requireAdminPermission("payments.manage"), 
     active: { archivedAt: null },
     archived: { archivedAt: { not: null } },
     all: {},
-    storage: { OR: [{ paymentStatus: "paid" }, { archivedAt: { not: null } }] }
+    pending: { archivedAt: null, paymentStatus: { not: "paid" } },
+    storage: finishedPayment
   };
   const { scope } = request.query;
   const where = typeof scope === "string" && Object.hasOwn(scopes, scope) ? scopes[scope] : scopes.active;
@@ -2526,11 +2425,11 @@ router.delete("/drivers/:id", requireAdminPermission("drivers.manage"), async (r
   return response.status(204).send();
 });
 
-router.get("/trips", requireAdminPermission("trips.manage"), async (request, response) => {
+router.get("/trips", requireAdminPermission("trips.manage"), asyncHandler(async (request, response) => {
   const { view, day } = request.query;
-  if (view === "expense") {
-    return response.json(await expenseOptions(prisma.trip, request.query,
-      { id: true, title: true, vehicleId: true, tripDate: true },
+  if (view === "expense" || view === "reminder") {
+    return response.json(await linkOptions(prisma.trip, request.query,
+      { id: true, title: true, vehicleId: true, tripDate: true, ...(view === "reminder" ? { driverId: true } : {}) },
       ["title", "pickupLocation", "dropoffLocation"]));
   }
   if (view === "report") {
@@ -2552,7 +2451,7 @@ router.get("/trips", requireAdminPermission("trips.manage"), async (request, res
   });
 
   return response.json(trips);
-});
+}));
 
 router.get("/trips/dashboard-highlights", requireAdminPermission("trips.manage"), async (request, response) => {
   const dateStart = new Date(String(request.query.dateStart ?? ""));

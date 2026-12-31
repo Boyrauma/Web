@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { fetchAdminBookings, fetchTrips } from "../services/api";
+import { useMemo, useState } from "react";
+import OperationLinkPicker from "./OperationLinkPicker";
 import { toDateTimeInputValue } from "../utils/dateInput";
 
 const expenseTypeOptions = [
@@ -119,66 +119,6 @@ function buildVehicleProfitRows({ payments, expenses, vehicles }) {
     .map((item) => ({ ...item, profit: item.revenue - item.expense }))
     .filter((item) => item.revenue || item.receivable || item.expense)
     .sort((left, right) => right.profit - left.profit);
-}
-
-function ExpenseLinkPicker({ token, name, value, onChange }) {
-  const trip = name === "tripId";
-  const label = trip ? "Chuyến đi" : "Đơn đặt xe";
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [result, setResult] = useState(null);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    setFailed(false);
-    setResult(null);
-    const timer = window.setTimeout(async () => {
-      try {
-        const load = trip ? fetchTrips : fetchAdminBookings;
-        const data = await load(token, { view: "expense", search, page, selectedId: value || "" });
-        if (active) setResult(data);
-      } catch {
-        if (active) setFailed(true);
-      }
-    }, search ? 250 : 0);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [token, trip, search, page, value, retry]);
-
-  return (
-    <fieldset className="min-w-0 space-y-2">
-      <legend className="text-sm font-bold text-admin-ink">{label}</legend>
-      <input type="search" className="admin-field" aria-label={`Tìm ${label.toLowerCase()}`}
-        placeholder={trip ? "Tìm tên chuyến, điểm đón hoặc điểm đến" : "Tìm theo tên khách, số điện thoại hoặc địa điểm"}
-        value={search} maxLength={120}
-        onChange={(event) => { setSearch(event.target.value); setPage(1); }}
-        onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }}
-      />
-      {failed ? (
-        <p role="alert" className="text-sm">Không tải được danh sách. <button type="button" className="underline" onClick={() => setRetry((n) => n + 1)}>Thử lại</button></p>
-      ) : (
-        <select className="admin-select" aria-label={label} name={name} value={value || ""} disabled={!result}
-          onChange={(event) => onChange(event, result.items.find((item) => item.id === event.target.value))}>
-          <option value="">{!result ? "Đang tải…" : trip ? "Không gắn chuyến" : "Không gắn đơn"}</option>
-          {result?.items.map((item) => (
-            <option key={item.id} value={item.id}>{trip ? item.title : item.customerName} · {formatDateTime(item.tripDate)}</option>
-          ))}
-        </select>
-      )}
-      {result && !result.items.length && <p className="text-sm">Không có kết quả phù hợp.</p>}
-      {result && (page > 1 || result.hasMore) && (
-        <div className="flex items-center justify-between text-sm">
-          <button type="button" className="p-2 disabled:opacity-40" disabled={page === 1} onClick={() => setPage(page - 1)}>Trước</button>
-          <span>Trang {page}</span>
-          <button type="button" className="p-2 disabled:opacity-40" disabled={!result.hasMore} onClick={() => setPage(page + 1)}>Tiếp</button>
-        </div>
-      )}
-    </fieldset>
-  );
 }
 
 export default function FinanceOverviewTab({
@@ -320,10 +260,10 @@ export default function FinanceOverviewTab({
 
               <div className="mt-4 space-y-4">
                 {linksOpen && canLinkTrips && (
-                  <ExpenseLinkPicker token={token} name="tripId" value={expenseForm.tripId} onChange={handleExpenseFormChange} />
+                  <OperationLinkPicker token={token} name="tripId" value={expenseForm.tripId} onChange={handleExpenseFormChange} />
                 )}
                 {linksOpen && canLinkBookings && (
-                  <ExpenseLinkPicker token={token} name="bookingRequestId" value={expenseForm.bookingRequestId} onChange={handleExpenseFormChange} />
+                  <OperationLinkPicker token={token} name="bookingRequestId" value={expenseForm.bookingRequestId} onChange={handleExpenseFormChange} />
                 )}
 
                 <label className="space-y-2">

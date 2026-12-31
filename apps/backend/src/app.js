@@ -88,6 +88,11 @@ app.get("/", (request, response) => {
 app.use(createHealthRoutes(() => prisma.$queryRaw`SELECT 1`));
 app.use("/", metaRoutes);
 app.use("/seo-pages", seoPageRoutes);
+// Only successful public catalogue responses may override this policy.
+app.use("/api", (_request, response, next) => {
+  response.set("Cache-Control", "no-store");
+  next();
+});
 app.use("/api", publicRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);

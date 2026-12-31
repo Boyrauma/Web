@@ -1,4 +1,5 @@
 ﻿import { Router } from "express";
+import compression from "compression";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { env } from "../config/env.js";
@@ -25,6 +26,11 @@ import {
 import { verifyTurnstileToken } from "../utils/turnstile.js";
 
 const router = Router();
+const compressCatalogue = compression({ threshold: 512 });
+
+function sendCatalogue(response, data) {
+  return response.set("Cache-Control", "private, max-age=30, must-revalidate").json(data);
+}
 const captchaRateLimit = createIpRateLimit({
   windowMs: 60 * 1000,
   maxRequests: 24,
@@ -122,7 +128,7 @@ async function alreadyReceivedBooking(publicSubmissionKey) {
   }));
 }
 
-router.get("/site-settings", asyncHandler(async (request, response) => {
+router.get("/site-settings", compressCatalogue, asyncHandler(async (request, response) => {
   await ensureDefaultSiteSettings(prisma);
 
   const settings = await prisma.siteSetting.findMany({
@@ -134,19 +140,19 @@ router.get("/site-settings", asyncHandler(async (request, response) => {
     orderBy: { key: "asc" }
   });
 
-  return response.json(settings);
+  return sendCatalogue(response, settings);
 }));
 
-router.get("/services", asyncHandler(async (request, response) => {
+router.get("/services", compressCatalogue, asyncHandler(async (request, response) => {
   const services = await prisma.service.findMany({
     where: { isPublished: true },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
   });
 
-  return response.json(services);
+  return sendCatalogue(response, services);
 }));
 
-router.get("/vehicle-categories", asyncHandler(async (request, response) => {
+router.get("/vehicle-categories", compressCatalogue, asyncHandler(async (request, response) => {
   const categories = await prisma.vehicleCategory.findMany({
     where: { isPublished: true },
     include: {
@@ -163,10 +169,10 @@ router.get("/vehicle-categories", asyncHandler(async (request, response) => {
     orderBy: { sortOrder: "asc" }
   });
 
-  return response.json(categories);
+  return sendCatalogue(response, categories);
 }));
 
-router.get("/vehicles/:slug", asyncHandler(async (request, response) => {
+router.get("/vehicles/:slug", compressCatalogue, asyncHandler(async (request, response) => {
   const vehicle = await prisma.vehicle.findUnique({
     where: { slug: request.params.slug },
     include: {
@@ -181,7 +187,7 @@ router.get("/vehicles/:slug", asyncHandler(async (request, response) => {
     return response.status(404).json({ message: "Vehicle not found" });
   }
 
-  return response.json(vehicle);
+  return sendCatalogue(response, vehicle);
 }));
 
 router.get("/booking-captcha", captchaRateLimit, (request, response) => {

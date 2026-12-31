@@ -18,7 +18,9 @@ echo "[2/7] Backing up database, uploads and .env..."
 bash "$APP_DIR/scripts/backup-prod.sh"
 
 echo "[3/7] Building and starting production containers..."
-"${COMPOSE[@]}" up -d --build
+# Re-run Alpine upgrades even when the Dockerfile and the base tag are unchanged.
+"${COMPOSE[@]}" build --pull --no-cache
+"${COMPOSE[@]}" up -d --no-build
 
 echo "[4/7] Waiting for backend and PostgreSQL readiness..."
 for attempt in $(seq 1 30); do

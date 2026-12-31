@@ -1,5 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchBookingCaptcha } from "./api";
+import { fetchBookingCaptcha, fetchVehicleBySlug, fetchVehicleCategories } from "./api";
+
+describe("public catalogue", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shares only in-flight requests and leaves cache freshness to the browser", async () => {
+    const request = vi.fn(async () => ({ ok: true, text: async () => "[]" }));
+    vi.stubGlobal("fetch", request);
+    await Promise.all([fetchVehicleCategories(), fetchVehicleCategories()]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][1].cache).toBeUndefined();
+    await fetchVehicleCategories();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retain errors or mix different vehicles", async () => {
+    const request = vi.fn().mockResolvedValueOnce({ ok: false, status: 404, text: async () => "{}" })
+      .mockResolvedValue({ ok: true, text: async () => '{"id":"car"}' });
+    vi.stubGlobal("fetch", request);
+    await expect(fetchVehicleBySlug("one")).rejects.toMatchObject({ status: 404 });
+    await Promise.all([fetchVehicleBySlug("one"), fetchVehicleBySlug("two")]);
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+});
 
 function waitForAbort(signal) {
   return new Promise((_, reject) => {

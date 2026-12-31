@@ -34,70 +34,41 @@ export function resolveAssetUrl(path) {
   return `${API_BASE_URL}${path}`;
 }
 
-export async function fetchSiteSettings() {
-  const response = await fetch(`${API_URL}/site-settings`, {
-    cache: "no-store",
-    headers: {
-      Accept: "application/json"
+// Share concurrent GETs (including Strict Mode remounts). The browser handles the
+// short freshness window returned by the server. Never reuse failed requests.
+const cataloguePending = new Map();
+
+function readCatalogue(path, fallbackMessage) {
+  if (cataloguePending.has(path)) return cataloguePending.get(path);
+  const request = fetch(`${API_URL}/${path}`, {
+    headers: { Accept: "application/json" }
+  }).then(async (response) => {
+    const data = await readJsonResponse(response);
+    if (!response.ok) {
+      const error = new Error(data?.message ?? fallbackMessage);
+      error.status = response.status;
+      throw error;
     }
-  });
-  const data = await readJsonResponse(response);
-
-  if (!response.ok) {
-    throw new Error(data?.message ?? "Không thể tải cấu hình website.");
-  }
-
-  return data;
+    return data;
+  }).finally(() => cataloguePending.delete(path));
+  cataloguePending.set(path, request);
+  return request;
 }
 
-export async function fetchServices() {
-  const response = await fetch(`${API_URL}/services`, {
-    cache: "no-store",
-    headers: {
-      Accept: "application/json"
-    }
-  });
-  const data = await readJsonResponse(response);
-
-  if (!response.ok) {
-    throw new Error(data?.message ?? "Không thể tải dịch vụ.");
-  }
-
-  return data;
+export function fetchSiteSettings() {
+  return readCatalogue("site-settings", "Không thể tải cấu hình website.");
 }
 
-export async function fetchVehicleCategories() {
-  const response = await fetch(`${API_URL}/vehicle-categories`, {
-    cache: "no-store",
-    headers: {
-      Accept: "application/json"
-    }
-  });
-  const data = await readJsonResponse(response);
-
-  if (!response.ok) {
-    throw new Error(data?.message ?? "Không thể tải danh sách xe.");
-  }
-
-  return data;
+export function fetchServices() {
+  return readCatalogue("services", "Không thể tải dịch vụ.");
 }
 
-export async function fetchVehicleBySlug(slug) {
-  const response = await fetch(`${API_URL}/vehicles/${slug}`, {
-    cache: "no-store",
-    headers: {
-      Accept: "application/json"
-    }
-  });
-  const data = await readJsonResponse(response);
+export function fetchVehicleCategories() {
+  return readCatalogue("vehicle-categories", "Không thể tải danh sách xe.");
+}
 
-  if (!response.ok) {
-    const error = new Error(data?.message ?? "Không thể tải chi tiết xe.");
-    error.statusCode = response.status;
-    throw error;
-  }
-
-  return data;
+export function fetchVehicleBySlug(slug) {
+  return readCatalogue(`vehicles/${encodeURIComponent(slug)}`, "Không thể tải chi tiết xe.");
 }
 
 export async function fetchBookingCaptcha() {

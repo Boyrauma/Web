@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import OperationLinkPicker from "./OperationLinkPicker";
 
 const reminderTypeOptions = [
   { value: "manual", label: "Thủ công" },
@@ -73,9 +74,8 @@ function getReminderSource(reminder) {
 
 export default function RemindersTab({
   reminders,
-  bookings,
-  trips,
-  scheduleNotes,
+  token,
+  allowedTargets,
   vehicles,
   drivers,
   reminderForm,
@@ -93,6 +93,8 @@ export default function RemindersTab({
 }) {
   const [statusFilter, setStatusFilter] = useState("active");
   const [keyword, setKeyword] = useState("");
+  const [linksOpen, setLinksOpen] = useState(false);
+  const linkField = { booking: "bookingRequestId", trip: "tripId", schedule_note: "scheduleNoteId" }[reminderForm.targetType];
 
   const filteredReminders = useMemo(() => {
     const search = keyword.trim().toLowerCase();
@@ -185,7 +187,7 @@ export default function RemindersTab({
               </label>
             </div>
 
-            <details className="rounded-[1rem] border border-slate-200 bg-slate-50 p-4">
+            <details onToggle={(event) => setLinksOpen(event.currentTarget.open)} className="rounded-[1rem] border border-slate-200 bg-slate-50 p-4">
               <summary className="cursor-pointer text-sm font-extrabold text-admin-ink">
                 Gắn nhắc việc với dữ liệu (không bắt buộc)
               </summary>
@@ -195,40 +197,18 @@ export default function RemindersTab({
                   <span className="text-sm font-bold text-admin-ink">Gắn với</span>
                   <select className="admin-select" name="targetType" value={reminderForm.targetType} onChange={handleReminderTargetChange}>
                     <option value="">Nhắc việc riêng</option>
-                    <option value="booking">Booking</option>
-                    <option value="trip">Chuyến đi</option>
-                    <option value="schedule_note">Lịch xe</option>
+                    {allowedTargets.booking && <option value="booking">Đơn đặt xe</option>}
+                    {allowedTargets.trip && <option value="trip">Chuyến đi</option>}
+                    {allowedTargets.schedule_note && <option value="schedule_note">Lịch xe</option>}
                     <option value="vehicle">Xe</option>
                     <option value="driver">Tài xế</option>
                   </select>
                 </label>
 
-                {reminderForm.targetType === "booking" ? (
-                  <select className="admin-select" name="bookingRequestId" value={reminderForm.bookingRequestId} onChange={handleReminderTargetChange}>
-                    <option value="">Chọn booking</option>
-                    {bookings.map((booking) => (
-                      <option key={booking.id} value={booking.id}>{booking.customerName} · {formatDateTime(booking.tripDate)}</option>
-                    ))}
-                  </select>
-                ) : null}
-
-            {reminderForm.targetType === "trip" ? (
-              <select className="admin-select" name="tripId" value={reminderForm.tripId} onChange={handleReminderTargetChange}>
-                <option value="">Chọn chuyến</option>
-                {trips.map((trip) => (
-                  <option key={trip.id} value={trip.id}>{trip.title} · {formatDateTime(trip.tripDate)}</option>
-                ))}
-              </select>
-            ) : null}
-
-            {reminderForm.targetType === "schedule_note" ? (
-              <select className="admin-select" name="scheduleNoteId" value={reminderForm.scheduleNoteId} onChange={handleReminderTargetChange}>
-                <option value="">Chọn lịch xe</option>
-                {scheduleNotes.map((note) => (
-                  <option key={note.id} value={note.id}>{note.title || note.customerName} · {formatDateTime(note.tripDate)}</option>
-                ))}
-              </select>
-            ) : null}
+                {linksOpen && linkField && allowedTargets[reminderForm.targetType] && (
+                  <OperationLinkPicker key={linkField} token={token} view="reminder"
+                    name={linkField} value={reminderForm[linkField]} onChange={handleReminderTargetChange} />
+                )}
 
             {reminderForm.targetType === "vehicle" ? (
               <select className="admin-select" name="vehicleId" value={reminderForm.vehicleId} onChange={handleReminderTargetChange}>
